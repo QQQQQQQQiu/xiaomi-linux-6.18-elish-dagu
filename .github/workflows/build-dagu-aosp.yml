@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       ksu:
-        description: '集成 KernelSU v3.3.2 (ReSukiSU/SuSFS 不需要，仅 KernelSU)'
+        description: '集成 KernelSU v3.3.2'
         required: false
         type: boolean
         default: false
@@ -85,11 +85,13 @@ jobs:
           restore-keys: |
             dagu-aosp-6.18.32-ccache-
 
-      - name: Restore Linux 6.18.32 tarball
+      - name: Restore Linux 6.18.32 source archive
         uses: actions/cache@v4
         with:
-          path: build/dagu-aosp/linux-6.18.32.tar.xz
-          key: linux-6.18.32-tarball-067dadd445578284
+          path: |
+            build/dagu-aosp/linux-6.18.32.tar.gz
+            build/dagu-aosp/linux-6.18.32.tar.xz
+          key: linux-6.18.32-source-archive-v1
 
       - name: Download optional base images
         if: ${{ inputs.base_boot_url != '' || inputs.base_vendor_boot_url != '' }}
@@ -104,17 +106,32 @@ jobs:
             echo "DAGU_BASE_VBOOT=$PWD/build/dagu-aosp/base/vendor_boot.img" >> "$GITHUB_ENV"
           fi
 
-      - name: Build kernel and boot.img
+      - name: Export build options
         run: |
-          chmod +x scripts/build-dagu-aosp.sh
-          export DAGU_CCACHE=1
-          if [ "${{ inputs.ksu }}" = "true" ]; then
-            export DAGU_KSU=1
-          fi
-          if [ -n "${{ inputs.cmdline }}" ]; then
-            export DAGU_CMDLINE="${{ inputs.cmdline }}"
-          fi
-          ./scripts/build-dagu-aosp.sh
+          chmod +x scripts/build-dagu-aosp.sh scripts/pack-dagu-boot.py
+          {
+            echo "DAGU_CCACHE=1"
+            if [ "${{ inputs.ksu }}" = "true" ]; then echo "DAGU_KSU=1"; fi
+            if [ -n "${{ inputs.cmdline }}" ]; then echo "DAGU_CMDLINE=${{ inputs.cmdline }}"; fi
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch Linux 6.18.32 source
+        run: ./scripts/build-dagu-aosp.sh fetch
+
+      - name: Apply patches and kernel overlay
+        run: ./scripts/build-dagu-aosp.sh patch
+
+      - name: Configure dagu AOSP kernel
+        run: ./scripts/build-dagu-aosp.sh config
+
+      - name: Build dagu device tree (fast DTS validation)
+        run: ./scripts/build-dagu-aosp.sh dtb
+
+      - name: Build kernel, modules and external modules
+        run: ./scripts/build-dagu-aosp.sh kernel
+
+      - name: Pack boot.img and collect artifacts
+        run: ./scripts/build-dagu-aosp.sh pack
 
       - name: Upload boot artifacts
         uses: actions/upload-artifact@v4
