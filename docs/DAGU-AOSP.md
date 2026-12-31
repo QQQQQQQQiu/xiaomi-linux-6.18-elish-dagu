@@ -2,7 +2,10 @@
 
 本文说明如何以 `xiaomi-linux-6.18-elish-dagu` 仓库（elish 6.18 主线移植）为基础，为 **dagu**（小米平板 5 Pro 12.4，SM8250 / 骁龙 870）构建 **AOSP 系统内核**。参考实现为 4.19 的 `android_kernel_xiaomi_sm8250` 仓库中 `dagu_defconfig`、`dagu-sm8250.dtsi` 及对应的 `dagu` 专用驱动。
 
-> 现状说明：本仓库的 dagu 设备树、配置、构建脚本与 GitHub Action 已就绪并可在 CI 中编译出 `boot.img`，但**尚未在 dagu 实机上启动验证**（当前环境无设备）。第 6 节列出了尚未移植的器件驱动，合入前请按该清单继续完善并在真机复测。
+"> 现状说明：
+> - **CI 构建已通过**：GitHub Actions 运行 `52998158467`（提交 `e03376e`）完整通过了 fetch / patch / config / dtb / kernel / pack 全部阶段，生成并校验了 `Image.gz`（kernelrelease `6.18.32-dagu-aosp`）、`sm8250-xiaomi-dagu.dtb`、`modules-6.18.32-dagu-aosp.tar.gz`、`ashmem_linux.ko`、`elish_dual_fg.ko` 与 `boot.img`（boot v3，SHA-256 校验一致）；日志确认 `ktz8866.o`、`panel-novatek-nt36523.o`、`sm8250-xiaomi-dagu.dtb` 均无告警编译通过。
+> - **尚未在 dagu 实机上启动验证**（当前环境无设备）。第 6 节列出了尚未移植的器件驱动，合入前请按该清单继续完善并在真机复测。
+> - 不传 `base_boot_url` 时 Action 生成的 `boot.img` 是**空 ramdisk 的独立内核镜像**（仅含 `Image.gz`，cmdline 已带 `firmware_class.path=/vendor/firmware_mnt/image`）。要直接用于 AOSP ROM 启动，请在手动触发 Action 时传入该 ROM 的 `base_boot_url`（保留其 ramdisk/os_version），或本地设置 `DAGU_BASE_BOOT` 重跑 `pack` 阶段。
 
 ## 1. 与 elish 的硬件差异（来自 4.19 `dagu-sm8250.dtsi` / `bq27z561_fg_dagu.c` / `smb5-lib-dagu.c` 等）
 
