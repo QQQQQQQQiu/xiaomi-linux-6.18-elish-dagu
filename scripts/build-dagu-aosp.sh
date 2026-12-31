@@ -264,13 +264,17 @@ stage_kernel() {
 # Stage: pack
 # ----------------------------------------------------------------------------
 stage_pack() {
+  setup_toolchain
   log "收集构建产物到 ${DIST_DIR} ..."
   rm -rf "${MOD_STAGE}"
   mkdir -p "${MOD_STAGE}"
+  # 必须把 LLVM=1 一并传入：否则 INSTALL_MOD_STRIP=1 会调用宿主 x86 strip
+  # 去处理 aarch64 .ko（"Unable to recognise the format of the input file"）。
   make -C "${SRC_DIR}" O="${OUT_DIR}" ARCH=arm64 \
+    "${MAKE_TOOL[@]}" \
     INSTALL_MOD_PATH="${MOD_STAGE}" INSTALL_MOD_STRIP=1 modules_install
   local krel
-  krel="$(make -s -C "${SRC_DIR}" O="${OUT_DIR}" ARCH=arm64 kernelrelease)"
+  krel="$(make -s -C "${SRC_DIR}" O="${OUT_DIR}" ARCH=arm64 "${MAKE_TOOL[@]}" kernelrelease)"
 
   cp "${OUT_DIR}/arch/arm64/boot/Image" "${DIST_DIR}/Image"
   cp "${OUT_DIR}/arch/arm64/boot/Image.gz" "${DIST_DIR}/Image.gz"

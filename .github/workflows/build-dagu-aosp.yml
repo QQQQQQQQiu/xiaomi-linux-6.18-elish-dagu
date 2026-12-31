@@ -85,14 +85,6 @@ jobs:
           restore-keys: |
             dagu-aosp-6.18.32-ccache-
 
-      - name: Restore Linux 6.18.32 source archive
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/dagu-aosp/linux-6.18.32.tar.gz
-            build/dagu-aosp/linux-6.18.32.tar.xz
-          key: linux-6.18.32-source-archive-v1
-
       - name: Download optional base images
         if: ${{ inputs.base_boot_url != '' || inputs.base_vendor_boot_url != '' }}
         run: |
@@ -114,6 +106,7 @@ jobs:
             if [ "${{ inputs.ksu }}" = "true" ]; then echo "DAGU_KSU=1"; fi
             if [ -n "${{ inputs.cmdline }}" ]; then echo "DAGU_CMDLINE=${{ inputs.cmdline }}"; fi
           } >> "$GITHUB_ENV"
+
 
       - name: Fetch Linux 6.18.32 source
         run: ./scripts/build-dagu-aosp.sh fetch
@@ -160,3 +153,12 @@ jobs:
           path: dist/dagu-aosp/vendor_boot.img
           if-no-files-found: error
           compression-level: 0
+
+      # actions/cache 只在 job 成功时自动保存；显式保存让失败后的重跑也能复用 ccache。
+      - name: Save ccache for next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: dagu-aosp-6.18.32-ccache-${{ github.run_id }}
