@@ -167,6 +167,8 @@ stage_patch() {
     mkdir -p "${SRC_DIR}/KernelSU"
     tar -xzf "${ksu_archive}" --strip-components=1 -C "${SRC_DIR}/KernelSU" \
       "KernelSU-${KSU_TAG#v}/kernel" "KernelSU-${KSU_TAG#v}/uapi"
+    # 与上游 scripts/build-kernel.sh 一致：KernelSU v3.3.2 缺少部分内部导出函数前置声明。
+    sed -i '1i ccflags-y += -Wno-missing-declarations' "${SRC_DIR}/KernelSU/kernel/Kbuild"
     ln -s ../KernelSU/kernel "${SRC_DIR}/drivers/kernelsu"
     grep -q 'drivers/kernelsu/Kconfig' "${SRC_DIR}/drivers/Kconfig" || \
       sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "${SRC_DIR}/drivers/Kconfig"
