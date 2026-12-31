@@ -209,7 +209,8 @@ static int __init elish_fg_init(void)
 {
 	int ret;
 
-	if (!of_machine_is_compatible("xiaomi,elish"))
+	if (!of_machine_is_compatible("xiaomi,elish") &&
+	    !of_machine_is_compatible("xiaomi,dagu"))
 		return -ENODEV;
 	master = power_supply_get_by_name("bq27z561-1");
 	slave = power_supply_get_by_name("bq27z561-0");
@@ -254,4 +255,4 @@ static void __exit elish_fg_exit(void)
 module_init(elish_fg_init);
 module_exit(elish_fg_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Xiaomi elish dual GL56K251 battery reporting");
+MODULE_DESCRIPTION("Xiaomi elish/dagu dual BQ27Z561 battery reporting");

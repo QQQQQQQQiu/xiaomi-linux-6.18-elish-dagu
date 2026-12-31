@@ -3,13 +3,21 @@
  * Backlight driver for the Kinetic KTZ8866
  *
  * Copyright (C) 2022, 2023 Jianhua Lu <lujianhua000@gmail.com>
+ *
+ * Dagu (Xiaomi Pad 5 Pro 12.4) has two KTZ8866 backlight ICs driving the
+ * two LED strings of its 12.4" panel.  Both chips share HWEN and must be
+ * programmed with identical brightness.  The primary node registers the
+ * backlight device; nodes marked "kinetic,secondary" join the same
+ * brightness domain and are updated in lockstep.
  */
 
 #include <linux/backlight.h>
 #include <linux/err.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regmap.h>
 
@@ -58,9 +66,17 @@ __setup("androidboot.mode=", ktz8866_boot_mode);
 struct ktz8866 {
 	struct i2c_client *client;
 	struct regmap *regmap;
+	struct backlight_device *bl;
+	struct list_head node;
 	bool led_on;
+	bool secondary;
+	unsigned int brightness;
 	struct gpio_desc *enable_gpio;
 };
+
+static LIST_HEAD(ktz8866_list);
+static DEFINE_MUTEX(ktz8866_lock);
+static struct ktz8866 *ktz8866_primary;
 
 static const struct regmap_config ktz8866_regmap_config = {
 	.reg_bits = 8,
@@ -80,11 +96,8 @@ static int ktz8866_update_bits(struct ktz8866 *ktz, unsigned int reg,
 	return regmap_update_bits(ktz->regmap, reg, mask, val);
 }
 
-static int ktz8866_backlight_update_status(struct backlight_device *backlight_dev)
+static void ktz8866_set_brightness(struct ktz8866 *ktz, unsigned int brightness)
 {
-	struct ktz8866 *ktz = bl_get_data(backlight_dev);
-	unsigned int brightness = backlight_get_brightness(backlight_dev);
-
 	if (!ktz->led_on && brightness > 0) {
 		ktz8866_update_bits(ktz, BL_EN, BL_EN_BIT, BL_EN_BIT);
 		ktz->led_on = true;
@@ -96,6 +109,19 @@ static int ktz8866_backlight_update_status(struct backlight_device *backlight_de
 	/* Set brightness */
 	ktz8866_write(ktz, BL_BRT_LSB, brightness & 0x7);
 	ktz8866_write(ktz, BL_BRT_MSB, (brightness >> 3) & 0xFF);
+	ktz->brightness = brightness;
+}
+
+static int ktz8866_backlight_update_status(struct backlight_device *backlight_dev)
+{
+	struct ktz8866 *ktz = bl_get_data(backlight_dev);
+	unsigned int brightness = backlight_get_brightness(backlight_dev);
+
+	/* Apply the same value to every KTZ8866 in this brightness domain. */
+	mutex_lock(&ktz8866_lock);
+	list_for_each_entry(ktz, &ktz8866_list, node)
+		ktz8866_set_brightness(ktz, brightness);
+	mutex_unlock(&ktz8866_lock);
 
 	return 0;
 }
@@ -149,6 +175,7 @@ static int ktz8866_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	ktz->client = client;
+	ktz->secondary = of_property_read_bool(client->dev.of_node, "kinetic,secondary");
 	ktz->regmap = devm_regmap_init_i2c(client, &ktz8866_regmap_config);
 	if (IS_ERR(ktz->regmap))
 		return dev_err_probe(&client->dev, PTR_ERR(ktz->regmap), "failed to init regmap\n");
@@ -164,6 +191,28 @@ static int ktz8866_probe(struct i2c_client *client)
 	if (IS_ERR(ktz->enable_gpio))
 		return PTR_ERR(ktz->enable_gpio);
 
+	INIT_LIST_HEAD(&ktz->node);
+	i2c_set_clientdata(client, ktz);
+	ktz8866_init(ktz);
+
+	mutex_lock(&ktz8866_lock);
+	if (!ktz->secondary) {
+		if (ktz8866_primary) {
+			mutex_unlock(&ktz8866_lock);
+			return dev_err_probe(&client->dev, -EBUSY,
+					"duplicate primary ktz8866 backlight\n");
+		}
+		ktz8866_primary = ktz;
+	}
+	list_add_tail(&ktz->node, &ktz8866_list);
+	if (ktz->secondary && ktz8866_primary)
+		/* Catch the secondary chip up with the primary's current state. */
+		ktz8866_set_brightness(ktz, ktz8866_primary->brightness);
+	mutex_unlock(&ktz8866_lock);
+
+	if (ktz->secondary)
+		return 0;
+
 	memset(&props, 0, sizeof(props));
 	props.type = BACKLIGHT_RAW;
 	props.max_brightness = MAX_BRIGHTNESS;
@@ -173,13 +222,16 @@ static int ktz8866_probe(struct i2c_client *client)
 	backlight_dev = devm_backlight_device_register(&client->dev,
 					charger_mode ? "panel0-backlight" : "ktz8866-backlight",
 					&client->dev, ktz, &ktz8866_backlight_ops, &props);
-	if (IS_ERR(backlight_dev))
+	if (IS_ERR(backlight_dev)) {
+		mutex_lock(&ktz8866_lock);
+		list_del(&ktz->node);
+		ktz8866_primary = NULL;
+		mutex_unlock(&ktz8866_lock);
 		return dev_err_probe(&client->dev, PTR_ERR(backlight_dev),
 				"failed to register backlight device\n");
+	}
 
-	ktz8866_init(ktz);
-
-	i2c_set_clientdata(client, backlight_dev);
+	ktz->bl = backlight_dev;
 	backlight_update_status(backlight_dev);
 
 	return 0;
@@ -187,9 +239,21 @@ static int ktz8866_probe(struct i2c_client *client)
 
 static void ktz8866_remove(struct i2c_client *client)
 {
-	struct backlight_device *backlight_dev = i2c_get_clientdata(client);
-	backlight_dev->props.brightness = 0;
-	backlight_update_status(backlight_dev);
+	struct ktz8866 *ktz = i2c_get_clientdata(client);
+
+	if (!ktz)
+		return;
+
+	if (ktz->bl) {
+		ktz->bl->props.brightness = 0;
+		backlight_update_status(ktz->bl);
+	}
+
+	mutex_lock(&ktz8866_lock);
+	list_del(&ktz->node);
+	if (ktz8866_primary == ktz)
+		ktz8866_primary = NULL;
+	mutex_unlock(&ktz8866_lock);
 }
 
 static const struct i2c_device_id ktz8866_ids[] = {
@@ -201,6 +265,13 @@ MODULE_DEVICE_TABLE(i2c, ktz8866_ids);
 static const struct of_device_id ktz8866_match_table[] = {
 	{
 		.compatible = "kinetic,ktz8866",
+	},
+	{
+		/* Downstream dagu uses the vendor compatible names. */
+		.compatible = "ktz,ktz8866a",
+	},
+	{
+		.compatible = "ktz,ktz8866b",
 	},
 	{},
 };

@@ -1076,6 +1076,29 @@ static const struct panel_desc elish_csot_desc = {
 	.is_dual_dsi = true,
 };
 
+/*
+ * Dagu (Pad 5 Pro 12.4) ships the same Novatek K81 42 02 0a dual-C-PHY
+ * panel as the 11" elish CSOT variant, with a 148 x 236 mm outline.
+ * Only the physical size and DSI type differ.
+ */
+static const struct panel_desc dagu_csot_desc = {
+	.modes = elish_csot_modes,
+	.num_modes = ARRAY_SIZE(elish_csot_modes),
+	.dsi_info = {
+		.type = "CSOT-dagu",
+		.channel = 0,
+		.node = NULL,
+	},
+	.width_mm = 148,
+	.height_mm = 236,
+	.bpc = 8,
+	.lanes = 3,
+	.format = MIPI_DSI_FMT_RGB888,
+	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_CLOCK_NON_CONTINUOUS | MIPI_DSI_MODE_LPM,
+	.init_sequence = elish_csot_init_sequence,
+	.is_dual_dsi = true,
+};
+
 static const struct panel_desc j606f_boe_desc = {
 	.modes = j606f_boe_modes,
 	.num_modes = ARRAY_SIZE(j606f_boe_modes),
@@ -1429,6 +1452,10 @@ static const struct of_device_id nt36523_of_match[] = {
 	{
 		.compatible = "xiaomi,elish-csot-nt36523",
 		.data = &elish_csot_desc,
+	},
+	{
+		.compatible = "xiaomi,dagu-nt36523",
+		.data = &dagu_csot_desc,
 	},
 	{},
 };

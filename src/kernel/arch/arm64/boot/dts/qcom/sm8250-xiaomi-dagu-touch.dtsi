@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Xiaomi Pad 5 Pro 12.4 (dagu) touch: Himax SPI touchscreen on QUP SE4.
+ *
+ * Downstream dagu uses the Himax "hxcommon" driver (IRQ GPIO39, reset
+ * GPIO100, SPI4 at 4 MHz, CPHA).  The mainline 6.18 tree only has the I2C
+ * HX83112B driver; the node is kept with the downstream compatible and
+ * pinout so the SPI Himax driver can be enabled without touching the DTS.
+ */
+
+&qup_spi4_cs_gpio {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&qup_spi4_data_clk {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&spi4 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_spi4_data_clk &qup_spi4_cs_gpio>;
+	cs-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
+
+	touchscreen@0 {
+		compatible = "himax,hxcommon";
+		reg = <0>;
+		status = "okay";
+
+		spi-max-frequency = <4000000>;
+		spi-cpha;
+		himax,irq-gpio = <&tlmm 39 0x2008>;
+		himax,rst-gpio = <&tlmm 100 GPIO_ACTIVE_HIGH>;
+		himax,panel-coords = <0 1600 0 2560>;
+		himax,display-coords = <0 1600 0 2560>;
+		report_type = <1>;
+	};
+};

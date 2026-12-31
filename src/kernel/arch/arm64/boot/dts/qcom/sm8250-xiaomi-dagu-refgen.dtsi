@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/* Both DSI links share one refgen source; it must stay powered while
+ * either link is active and only be disabled after the last one stops.
+ */
+&soc {
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	dagu_refgen: regulator@88e7000 {
+		compatible = "qcom,sm8250-refgen-regulator";
+		reg = <0x0 0x088e7000 0x0 0x84>;
+		regulator-name = "refgen";
+	};
+};
+
+&mdss_dsi0 {
+	refgen-supply = <&dagu_refgen>;
+};
+
+&mdss_dsi1 {
+	refgen-supply = <&dagu_refgen>;
+};

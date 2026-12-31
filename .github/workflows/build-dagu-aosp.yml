@@ -1,0 +1,145 @@
+name: Build Dagu AOSP Kernel 6.18
+
+# 为小米平板 5 Pro 12.4 (dagu) 构建 Linux 6.18.32 AOSP 内核与 boot.img。
+# 手动触发时可传入 AOSP ROM 的基础 boot.img / vendor_boot.img 地址，
+# 工作流会保留其 ramdisk/os_version 并替换内核与 DTB；未提供时输出独立内核 boot.img。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu:
+        description: '集成 KernelSU v3.3.2 (ReSukiSU/SuSFS 不需要，仅 KernelSU)'
+        required: false
+        type: boolean
+        default: false
+      base_boot_url:
+        description: '可选：AOSP ROM 的 boot.img 下载地址（作为 ramdisk/header 底包）'
+        required: false
+        type: string
+        default: ''
+      base_vendor_boot_url:
+        description: '可选：AOSP ROM 的 vendor_boot.img 下载地址（vendor_boot v3，替换 DTB）'
+        required: false
+        type: string
+        default: ''
+      cmdline:
+        description: '可选：追加到内核命令行（例如 androidboot.selinux=permissive）'
+        required: false
+        type: string
+        default: ''
+  push:
+    branches:
+      - dev
+      - dev-elish-dagu
+      - main
+    paths:
+      - '.github/workflows/build-dagu-aosp.yml'
+      - 'config/dagu-6.18.32-aosp.fragment'
+      - 'config/dagu-6.18.32-ksu.fragment'
+      - 'patches/**'
+      - 'scripts/build-dagu-aosp.sh'
+      - 'scripts/pack-dagu-boot.py'
+      - 'src/kernel/arch/arm64/boot/dts/qcom/sm8250-xiaomi-dagu*'
+      - 'src/kernel/drivers/video/backlight/ktz8866.c'
+      - 'src/kernel/drivers/gpu/drm/panel/panel-novatek-nt36523.c'
+      - 'src/dual_fuel_gauge/**'
+      - 'src/ashmem_elish/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dagu-aosp-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-dagu-aosp:
+    name: dagu AOSP 6.18.32 | KSU:${{ inputs.ksu || 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      DAGU_WORK_DIR: ${{ github.workspace }}/build/dagu-aosp
+      DAGU_DIST_DIR: ${{ github.workspace }}/dist/dagu-aosp
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates ccache clang cpio curl \
+            device-tree-compiler dwarves flex gawk kmod libelf-dev libssl-dev \
+            lld llvm make openssl patch python3 rsync xz-utils zstd
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: dagu-aosp-6.18.32-ccache-${{ github.run_id }}
+          restore-keys: |
+            dagu-aosp-6.18.32-ccache-
+
+      - name: Restore Linux 6.18.32 tarball
+        uses: actions/cache@v4
+        with:
+          path: build/dagu-aosp/linux-6.18.32.tar.xz
+          key: linux-6.18.32-tarball-067dadd445578284
+
+      - name: Download optional base images
+        if: ${{ inputs.base_boot_url != '' || inputs.base_vendor_boot_url != '' }}
+        run: |
+          mkdir -p build/dagu-aosp/base
+          if [ -n "${{ inputs.base_boot_url }}" ]; then
+            curl -fL --retry 3 "${{ inputs.base_boot_url }}" -o build/dagu-aosp/base/boot.img
+            echo "DAGU_BASE_BOOT=$PWD/build/dagu-aosp/base/boot.img" >> "$GITHUB_ENV"
+          fi
+          if [ -n "${{ inputs.base_vendor_boot_url }}" ]; then
+            curl -fL --retry 3 "${{ inputs.base_vendor_boot_url }}" -o build/dagu-aosp/base/vendor_boot.img
+            echo "DAGU_BASE_VBOOT=$PWD/build/dagu-aosp/base/vendor_boot.img" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build kernel and boot.img
+        run: |
+          chmod +x scripts/build-dagu-aosp.sh
+          export DAGU_CCACHE=1
+          if [ "${{ inputs.ksu }}" = "true" ]; then
+            export DAGU_KSU=1
+          fi
+          if [ -n "${{ inputs.cmdline }}" ]; then
+            export DAGU_CMDLINE="${{ inputs.cmdline }}"
+          fi
+          ./scripts/build-dagu-aosp.sh
+
+      - name: Upload boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dagu-aosp-6.18.32-${{ inputs.ksu == true && 'ksu' || 'noksu' }}-${{ github.run_number }}
+          path: |
+            dist/dagu-aosp/boot.img
+            dist/dagu-aosp/Image
+            dist/dagu-aosp/Image.gz
+            dist/dagu-aosp/Image.gz-dtb
+            dist/dagu-aosp/sm8250-xiaomi-dagu.dtb
+            dist/dagu-aosp/modules-*.tar.gz
+            dist/dagu-aosp/ashmem_linux.ko
+            dist/dagu-aosp/elish_dual_fg.ko
+            dist/dagu-aosp/config-6.18.32-dagu-aosp
+            dist/dagu-aosp/kernelrelease.txt
+            dist/dagu-aosp/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload vendor_boot (when base vendor_boot was provided)
+        if: ${{ inputs.base_vendor_boot_url != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dagu-aosp-6.18.32-vendor-boot-${{ github.run_number }}
+          path: dist/dagu-aosp/vendor_boot.img
+          if-no-files-found: error
+          compression-level: 0

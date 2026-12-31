@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Xiaomi Pad 5 Pro 12.4 (dagu) - SM8250 AOSP kernel device tree
+ */
+
+/dts-v1/;
+
+#include "sm8250-xiaomi-dagu-common.dtsi"
+#include "sm8250-xiaomi-dagu-audio.dtsi"
+#include "sm8250-xiaomi-dagu-gpu.dtsi"
+#include "sm8250-xiaomi-dagu-refgen.dtsi"
+#include "sm8250-xiaomi-dagu-touch.dtsi"
+
+/ {
+	model = "Xiaomi Pad 5 Pro 12.4 (Wi-Fi)";
+	compatible = "xiaomi,dagu", "qcom,sm8250";
+};
+
+/*
+ * Dagu only ships the K81 42 02 0a (CSOT) 12.4" dual C-PHY panel.  It uses
+ * the same init sequence and timing as the 11" CSOT panel but a larger
+ * panel outline (148 x 236 mm), handled by dagu_csot_desc in the driver.
+ */
+&display_panel {
+	compatible = "xiaomi,dagu-nt36523", "novatek,nt36523";
+	status = "okay";
+};
