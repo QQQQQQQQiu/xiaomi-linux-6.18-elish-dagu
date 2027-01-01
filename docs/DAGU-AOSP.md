@@ -66,6 +66,8 @@
 | `scripts/build-dagu-aosp.sh` | 独立/CI 可用的 6.18.32 AOSP 内核构建脚本 |
 | `scripts/pack-dagu-boot.py` | 纯 Python 的 boot v3/v4 重打包 / vendor_boot v3 DTB 替换工具 |
 | `.github/workflows/build-dagu-aosp.yml` | GitHub Actions 工作流，产出 `boot.img` 等制品 |
+| `.github/workflows/build-dagu-aosp-anykernel.yml` | GitHub Actions 工作流，产出 AnyKernel3 刷机包（boot 内核 + vendor_boot DTB） |
+| `scripts/pack-dagu-ak3.sh` | 基于固定 commit 的 osm0sis/AnyKernel3 生成 dagu 专用 AK3 zip |
 
 ## 4. 构建方式
 
@@ -79,7 +81,16 @@
    - `cmdline`：追加内核命令行（如 `androidboot.selinux=permissive`）。
 3. 下载 artifact `dagu-aosp-6.18.32-*`，校验 `SHA256SUMS.txt` 后 `fastboot boot boot.img` 或刷入。
 
-### 4.2 本地 / 容器
+### 4.2 AnyKernel3 工作流（已运行 AOSP 安卓 15、内置 root 的 dagu 推荐）
+
+对于当前已运行 AOSP 安卓 15 的 dagu，推荐使用 **Build Dagu AOSP AnyKernel3 (6.18)** 工作流（`.github/workflows/build-dagu-aosp-anykernel.yml`）：
+
+- 产物 `AnyKernel3_dagu_aosp_6.18.32_<KernelSU|NoKernelSU>_<时间>.zip` 可直接在 Recovery（或支持 AK3 的内核管理器）中刷入；
+- 包内 `Image`（未压缩 raw Image）写入 **boot** 分区内核，`dtb` 由 AnyKernel3 自动识别 `vendor_boot` 分区并替换其中的 DTB，**保留 AOSP ROM 原有 boot ramdisk / vendor_boot ramdisk / 根补丁**；
+- 需要 `root` 时请在触发时打开 `ksu`（集成 KernelSU v3.3.2）。注意：**BakaSU 是基于 KernelSU 的内核态 root 方案，刷入新的 6.18 内核后原 4.19 内核里的 BakaSU 不会保留**，如需 root 请使用 `ksu=true` 构建的 zip；
+- 外置模块 `ashmem_linux.ko`、`elish_dual_fg.ko` 与内核模块 tarball 仍随 artifact 单独提供，需按 ROM 的模块目录/`vendor_dlkm` 方式放置（AK3 不自动写入模块，避免只读 vendor 分区写入失败）。
+
+### 4.3 本地 / 容器
 
 ```bash
 # 依赖：clang/ld.lld 或 aarch64-linux-gnu-gcc、make、bc、bison、flex、libssl-dev、

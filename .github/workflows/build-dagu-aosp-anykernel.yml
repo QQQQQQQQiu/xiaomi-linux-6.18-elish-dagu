@@ -1,0 +1,131 @@
+name: Build Dagu AOSP AnyKernel3 (6.18)
+
+# 为小米平板 5 Pro 12.4 (dagu) AOSP 安卓 15 构建 AnyKernel3 格式刷机包：
+# 替换 boot 分区内核（raw Image）并替换 vendor_boot 分区 DTB，
+# 保留 ROM 原有 ramdisk、Magisk/root 补丁与 vendor_boot ramdisk。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu:
+        description: '集成 KernelSU v3.3.2（BakaSU/KernelSU 内核态 root 需重新集成；默认否）'
+        required: false
+        type: boolean
+        default: false
+      cmdline:
+        description: '可选：追加到内核命令行（一般不填；AK3 不修改 cmdline）'
+        required: false
+        type: string
+        default: ''
+  push:
+    branches:
+      - dev
+      - dev-elish-dagu
+      - main
+    paths:
+      - '.github/workflows/build-dagu-aosp-anykernel.yml'
+      - 'scripts/pack-dagu-ak3.sh'
+      - 'config/dagu-6.18.32-aosp.fragment'
+      - 'config/dagu-6.18.32-ksu.fragment'
+      - 'patches/**'
+      - 'scripts/build-dagu-aosp.sh'
+      - 'scripts/pack-dagu-boot.py'
+      - 'src/kernel/**'
+      - 'src/dual_fuel_gauge/**'
+      - 'src/ashmem_elish/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dagu-aosp-anykernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-dagu-aosp-ak3:
+    name: dagu AOSP AK3 6.18.32 | KSU:${{ inputs.ksu || 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      DAGU_WORK_DIR: ${{ github.workspace }}/build/dagu-aosp
+      DAGU_DIST_DIR: ${{ github.workspace }}/dist/dagu-aosp
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates ccache clang cpio curl \
+            device-tree-compiler dwarves flex gawk kmod libelf-dev libssl-dev \
+            lld llvm make openssl patch python3 rsync xz-utils zip zstd
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: dagu-aosp-6.18.32-ccache-${{ github.run_id }}
+          restore-keys: |
+            dagu-aosp-6.18.32-ccache-
+
+      - name: Export build options
+        run: |
+          chmod +x scripts/build-dagu-aosp.sh scripts/pack-dagu-ak3.sh
+          {
+            echo "DAGU_CCACHE=1"
+            if [ "${{ inputs.ksu }}" = "true" ]; then echo "DAGU_KSU=1"; fi
+            if [ -n "${{ inputs.cmdline }}" ]; then echo "DAGU_CMDLINE=${{ inputs.cmdline }}"; fi
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch Linux 6.18.32 source
+        run: ./scripts/build-dagu-aosp.sh fetch
+
+      - name: Apply patches and kernel overlay
+        run: ./scripts/build-dagu-aosp.sh patch
+
+      - name: Configure dagu AOSP kernel
+        run: ./scripts/build-dagu-aosp.sh config
+
+      - name: Build dagu device tree
+        run: ./scripts/build-dagu-aosp.sh dtb
+
+      - name: Build kernel, modules and external modules
+        run: ./scripts/build-dagu-aosp.sh kernel
+
+      - name: Collect artifacts (kernel, dtb, modules)
+        run: ./scripts/build-dagu-aosp.sh pack
+
+      - name: Pack AnyKernel3 zip
+        run: |
+          bash scripts/pack-dagu-ak3.sh
+          ls -lh dist/dagu-aosp/AnyKernel3_dagu_aosp_*.zip
+
+      - name: Upload AnyKernel3 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dagu-aosp-6.18.32-AnyKernel3-${{ inputs.ksu == true && 'ksu' || 'noksu' }}-${{ github.run_number }}
+          path: |
+            dist/dagu-aosp/AnyKernel3_dagu_aosp_*.zip
+            dist/dagu-aosp/AnyKernel3_dagu_aosp_*.zip.sha256
+            dist/dagu-aosp/sm8250-xiaomi-dagu.dtb
+            dist/dagu-aosp/modules-*.tar.gz
+            dist/dagu-aosp/ashmem_linux.ko
+            dist/dagu-aosp/elish_dual_fg.ko
+            dist/dagu-aosp/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+
+      # 即使构建失败也保存 ccache，方便下一次重跑快速命中。
+      - name: Save ccache for next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: dagu-aosp-6.18.32-ccache-${{ github.run_id }}
