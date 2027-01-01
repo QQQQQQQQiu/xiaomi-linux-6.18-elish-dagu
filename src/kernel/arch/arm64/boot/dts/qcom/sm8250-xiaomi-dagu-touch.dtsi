@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Xiaomi Pad 5 Pro 12.4 (dagu) touch: Himax SPI touchscreen on QUP SE4.
+ * Xiaomi Pad 5 Pro 12.4 (dagu) touch: Himax HX83121 on QUP0 SE4 (SPI4).
  *
- * Downstream dagu uses the Himax "hxcommon" driver (IRQ GPIO39, reset
- * GPIO100, SPI4 at 4 MHz, CPHA).  The mainline 6.18 tree only has the I2C
- * HX83112B driver; the node is kept with the downstream compatible and
- * pinout so the SPI Himax driver can be enabled without touching the DTS.
+ * Downstream / CAF pins: gpio8-11 = QUP0 SE4 L0-L3 (MISO/MOSI/CLK/CS),
+ * IRQ GPIO39 (level low), tp-reset GPIO100, 1600x2560, SPI_MODE_3.
+ * The Himax driver overrides SPI mode to 3 itself; spi-cpol/cpha document
+ * the bus requirements and satisfy the DT schema.
  */
+
+&tlmm {
+	himax_irq_default: himax-irq-default-state {
+		pins = "gpio39";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		input-enable;
+	};
+};
 
 &qup_spi4_cs_gpio {
 	drive-strength = <6>;
@@ -25,16 +35,25 @@
 	cs-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
 
 	touchscreen@0 {
-		compatible = "himax,hxcommon";
+		compatible = "himax,hx83121-dagu", "himax,hxcommon";
 		reg = <0>;
 		status = "okay";
 
 		spi-max-frequency = <4000000>;
+		spi-cpol;
 		spi-cpha;
-		himax,irq-gpio = <&tlmm 39 0x2008>;
-		himax,rst-gpio = <&tlmm 100 GPIO_ACTIVE_HIGH>;
-		himax,panel-coords = <0 1600 0 2560>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&himax_irq_default>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <39 IRQ_TYPE_LEVEL_LOW>;
+
+		/* GPIO100 tp-reset (released high by the driver if unclaimed). */
+		reset-gpios = <&tlmm 100 GPIO_ACTIVE_HIGH>;
+
+		touchscreen-size-x = <1600>;
+		touchscreen-size-y = <2560>;
 		himax,display-coords = <0 1600 0 2560>;
-		report_type = <1>;
 	};
 };

@@ -4,6 +4,7 @@
 
 "> 现状说明：
 > - **CI 构建已通过**：GitHub Actions 运行 `52998158467`（提交 `e03376e`）完整通过了 fetch / patch / config / dtb / kernel / pack 全部阶段，生成并校验了 `Image.gz`（kernelrelease `6.18.32-dagu-aosp`）、`sm8250-xiaomi-dagu.dtb`、`modules-6.18.32-dagu-aosp.tar.gz`、`ashmem_linux.ko`、`elish_dual_fg.ko` 与 `boot.img`（boot v3，SHA-256 校验一致）；日志确认 `ktz8866.o`、`panel-novatek-nt36523.o`、`sm8250-xiaomi-dagu.dtb` 均无告警编译通过。
+> - **Himax HX83121 触控驱动已从公开 dagu 主线仓库复用并适配到 6.18**（`himax-dagu.c`，`CONFIG_TOUCHSCREEN_HIMAX_DAGU=y`），CI 编译验证后仍需真机确认触摸。
 > - **尚未在 dagu 实机上启动验证**（当前环境无设备）。第 6 节列出了尚未移植的器件驱动，合入前请按该清单继续完善并在真机复测。
 > - 不传 `base_boot_url` 时 Action 生成的 `boot.img` 是**空 ramdisk 的独立内核镜像**（仅含 `Image.gz`，cmdline 已带 `firmware_class.path=/vendor/firmware_mnt/image`）。要直接用于 AOSP ROM 启动，请在手动触发 Action 时传入该 ROM 的 `base_boot_url`（保留其 ramdisk/os_version），或本地设置 `DAGU_BASE_BOOT` 重跑 `pack` 阶段。
 
@@ -14,7 +15,7 @@
 | SoC / 显示屏 | SM8250，K81 42 02 0a（CSOT）或 35 02 0b（BOE）双 C-PHY 面板 | 仅 K81 42 02 0a 双 C-PHY 面板，外形 148×236 mm | 复用 `panel-novatek-nt36523` 的 CSOT 初始化序列/时序，新增 `dagu_csot_desc` 与 `xiaomi,dagu-nt36523` compatible |
 | 面板供电 | `vddio = L14A 1.88 V`，`vddpos/vddneg` GPIO130/131 | `vddio = L7A 1.832 V`，`vddpos/vddneg`（原厂 `display_panel_enp/enn`）GPIO130/131 | dagu DTS 新增 `vreg_l7a_1p8` 并作为面板 `vddio`；两路 5.5 V 偏置按原厂 GPIO130/131 |
 | 背光 | 单颗 KTZ8866（I2C11，HWEN GPIO139，5 路 sink） | **两颗** KTZ8866：I2C11（`ktz8866a`）+ I2C9（`ktz8866b`），共用 HWEN GPIO139；原厂 `sde_dsi` 使用 `dsi_panel_pwr_supply_l81a`（sink 配置与 elish/K81 不同，4.19 中同名 `ktz8866a/b` 节点只在 I2C 总线上区分） | 扩展 `ktz8866.c`：同一亮度域内多实例同步；主节点注册 backlight，次节点用 `kinetic,secondary` 跟随 |
-| 触控 | Novatek NT36523 SPI（IRQ39 / RST 由 SPI 片选，fw01/fw02） | **Himax SPI**（`himax,hxcommon`，SPI4 4 MHz CPHA，IRQ GPIO39，RST GPIO100，片选 GPIO11，1600×2560） | 仅添加 DTS 节点（当前无驱动绑定，见第 6 节） |
+| 触控 | Novatek NT36523 SPI（IRQ39 / RST 由 SPI 片选，fw01/fw02） | **Himax HX83121 SPI**（SPI4 / QUP0 SE4 4 MHz MODE_3，IRQ GPIO39 LEVEL_LOW，tp-reset GPIO100，CS GPIO11，1600×2560） | 已移植：`src/kernel/drivers/input/touchscreen/himax-dagu.c`（`CONFIG_TOUCHSCREEN_HIMAX_DAGU=y`），`compatible = "himax,hx83121-dagu", "himax,hxcommon"` |
 | 振动 | PM8XXX vibrator | **AW8697**（I2C11 @0x5A，原厂节点 disabled） | DTS 保留 disabled 占位，驱动待移植 |
 | 双电芯电量计 | 两颗 BQ27Z561（I2C0 slave / I2C13 master，单芯 4.3 Ah） | 两颗 BQ27Z561（I2C0 slave / I2C13 master，单芯 **5.0 Ah**，截止 230 mA） | DTS 电池参数改为 5 Ah/19 Wh；`elish_dual_fg` 增加 `xiaomi,dagu` 机型号匹配（总线编号仍为 13/0） |
 | 快充电荷泵 | BQ2597X master@0x65 + slave@0x66（同一 I2C15）+ 可选 LN8000 | BQ2597X/SC8551 **master I2C15@0x66 + slave I2C16@0x66**，无 LN8000；支持 9V/12V 固定档 + 3.3–11V/5A PPS | 复用通用 `elish_chargepump_mon`（按 compatible 绑定），DTS 按 dagu 拓扑与 PDO 配置；保护阈值保持保守（bus OCP 3.8 A/3.5 A） |
@@ -59,6 +60,8 @@
 | `src/kernel/arch/arm64/boot/dts/qcom/sm8250-xiaomi-dagu-refgen.dtsi` | 双 DSI 共享 refgen 稳压器 |
 | `src/kernel/drivers/gpu/drm/panel/panel-novatek-nt36523.c` | 新增 `xiaomi,dagu-nt36523` / `dagu_csot_desc`（148×236 mm） |
 | `src/kernel/drivers/video/backlight/ktz8866.c` | 支持双 KTZ8866 亮度同步（`kinetic,secondary`）及下游 `ktz,ktz8866a/b` compatible |
+| `src/kernel/drivers/input/touchscreen/himax-dagu.c` | dagu Himax HX83121 SPI 触控驱动（复用并适配公开 dagu 主线移植，见 `docs/REFERENCES.md` 第 9 节） |
+| `src/kernel/drivers/input/touchscreen/Kconfig` / `Makefile` | 新增 `TOUCHSCREEN_HIMAX_DAGU` 并接入构建 |
 | `src/dual_fuel_gauge/elish_dual_fg.c` | 机型号匹配增加 `xiaomi,dagu` |
 | `patches/0075-arm64-dts-qcom-add-xiaomi-dagu-dtb.patch` | 在 `arch/arm64/boot/dts/qcom/Makefile` 注册 `sm8250-xiaomi-dagu.dtb` |
 | `config/dagu-6.18.32-aosp.fragment` | dagu AOSP 内核配置片段（不含 HyperOS/MIUI 专用项，不内置实机固件） |
@@ -115,7 +118,7 @@ DAGU_BASE_VBOOT=/path/to/aosp-vendor_boot.img \
 
 以下项目在 4.19 dagu 参考树中存在，但主线 6.18 / 本仓库尚未完成驱动移植或未验证，列出供后续补齐：
 
-1. **Himax SPI 触控**：4.19 的 `drivers/input/touchscreen/hxchipset/`（HX83121 等，约 1.9 万行）只支持 4.19 API；需移植或编写主线 SPI 驱动，当前 DTS 节点为 `himax,hxcommon`、SPI4@4 MHz、IRQ39、RST100。
+1. ~~Himax SPI 触控~~：已移植（`himax-dagu.c`，见第 1 节硬件表与 `docs/REFERENCES.md`），待真机实测触摸坐标/多点/休眠唤醒。
 2. **AW8697 线性马达**：4.19 `drivers/input/misc` 下的 out-of-tree 驱动未移植；DTS 节点暂为 `disabled`。
 3. **Nanosic WN8031F Pogo 键盘（I2C2）** 及其霍尔/电源管理：未移植。
 4. **相机传感器**：dagu 使用 S5KJN1 / OV02B1B / IMX596；当前只启用 CAMCC/CCI/CAMSS 控制器，传感器、EEPROM、AF 驱动需按主线 `CAMSS`+CCF 框架重写。

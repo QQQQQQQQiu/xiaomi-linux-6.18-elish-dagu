@@ -1424,5 +1424,15 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  To compile this driver as a module, choose M here: the
 	  module will be called himax_hx83112b.
 
+config TOUCHSCREEN_HIMAX_DAGU
+	tristate "Himax HX83121 SPI touchscreen (Xiaomi Pad 5 Pro 12.4 / dagu)"
+	depends on SPI
+	help
+	  Say Y here to enable support for the Himax HX83121 in-cell SPI
+	  touchscreen found on Xiaomi Pad 5 Pro 12.4 (dagu).
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called himax-dagu.
+
 source "drivers/input/touchscreen/nt36523/Kconfig"
 endif

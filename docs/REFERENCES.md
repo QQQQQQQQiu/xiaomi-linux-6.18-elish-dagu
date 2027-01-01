@@ -120,3 +120,17 @@
   - 复用原机已集成 Magisk `init` 的 `overlay.d` 早期 ramdisk 注入约定与 `resetprop` 属性修改能力，在不触碰原厂只读 EROFS/EXT4 分区的前提下完成 VINTF 清单覆盖、HAL 服务替换与系统属性调优。
 - **本仓库对应文件**：
   - [`scripts/pack-early-adb-boot.py`](../scripts/pack-early-adb-boot.py)
+
+
+---
+
+## 9. dagu-mainline-linux（Himax HX83121 触控驱动参考）
+
+- **上游地址**：https://github.com/Huabin1010/dagu-mainline-linux
+- **许可证**：`GPL-2.0-only`
+- **在本工程中的作用**：
+  - 其 `linux-mainline/overlays/linux/drivers/input/touchscreen/himax-dagu.c` 是面向 dagu（小米平板 5 Pro 12.4）HX83121 SPI 触控的公开主线实现（SPI `0xF3 0x30` 读事件、10 指坐标、电平触发的排空与防误抬指逻辑）。
+  - 本仓库在其基础上适配 6.18 AOSP 树：增加 `reset-gpios`（GPIO100 tp-reset）可选释放、`<linux/jiffies.h>` / `<linux/property.h>` / `<linux/gpio/consumer.h>` 头文件，并接入 `TOUCHSCREEN_HIMAX_DAGU` 构建选项与 dagu 设备树 SPI4 节点。
+- **本仓库对应文件**：
+  - [`src/kernel/drivers/input/touchscreen/himax-dagu.c`](../src/kernel/drivers/input/touchscreen/himax-dagu.c)
+  - [`src/kernel/arch/arm64/boot/dts/qcom/sm8250-xiaomi-dagu-touch.dtsi`](../src/kernel/arch/arm64/boot/dts/qcom/sm8250-xiaomi-dagu-touch.dtsi)
