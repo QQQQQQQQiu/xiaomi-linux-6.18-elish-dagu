@@ -256,15 +256,17 @@ static int qs_query_feature(u32 feature, u32 *version)
  * Debug capture channel that does not rely on the ramoops console text.
  * Every SEND_CMD attempt is copied verbatim (request before the SMC call,
  * response after it) into a dedicated no-map reserved-memory carveout at
- * 0xb1000000 (1MB inside the stock no-map disp_rdump_region, which the
- * TWRP kernel also exposes as reserved so /dev/mem mmap works there).  The
- * region is written through a cacheable mapping and explicitly cleaned to
- * the point of coherency, so it survives a reset and can be read back from
- * TWRP via /dev/mem even when the Android boot fails early.  Each record
- * carries a magic and a CRC32 so the host side can reject torn records.
+ * 0xb0210000 (512KB inside the ramoops ftrace zone 0xb0200000-0xb0300000,
+ * which neither the 6.18 nor the TWRP 7.0 kernel touches during a normal
+ * boot, while both kernels expose the whole 0xb0000000-0xb13fffff reserved
+ * block to /dev/mem).  The region is written through a cacheable mapping
+ * and explicitly cleaned to the point of coherency, so it survives a reset
+ * and can be read back from TWRP via /dev/mem even when the Android boot
+ * fails early.  Each record carries a magic and a CRC32 so the host side
+ * can reject torn records.
  */
-#define DAGU_DUMP_BASE		0x0b1000000ULL
-#define DAGU_DUMP_SIZE		0x00100000
+#define DAGU_DUMP_BASE		0x0b0210000ULL
+#define DAGU_DUMP_SIZE		0x00080000
 #define DAGU_DUMP_NR		256
 #define DAGU_DUMP_STRIDE	2048
 #define DAGU_DUMP_DATA_MAX	768
@@ -342,12 +344,23 @@ static struct dagu_dump_rec *qs_dump_prep(struct qs_client *c, u32 req_off,
 	return r;
 }
 
+static void qs_dump_emit(struct dagu_dump_rec *r)
+{
+	u8 *dst;
+	u32 seq = ++qs_dump_seq;
+
+	r->seq = seq;
+	r->magic = DAGU_DUMP_MAGIC;
+	r->crc = crc32_le(~0u, (u8 *)r, offsetof(struct dagu_dump_rec, crc));
+	dst = (u8 *)qs_dump_map + (seq % DAGU_DUMP_NR) * DAGU_DUMP_STRIDE;
+	memcpy(dst, r, sizeof(*r));
+	dcache_clean_poc((unsigned long)dst,
+			 (unsigned long)dst + DAGU_DUMP_STRIDE);
+}
+
 static void qs_dump_finish(struct dagu_dump_rec *r, int ret, const u64 *res,
 			   u8 *rsp_src, u32 rsp_len, u8 *req_src, u32 req_len)
 {
-	u8 *dst;
-	u32 seq;
-
 	if (!r)
 		return;
 	r->smc_ret = ret;
@@ -357,14 +370,7 @@ static void qs_dump_finish(struct dagu_dump_rec *r, int ret, const u64 *res,
 	r->rsp0 = rsp_len >= 4 ? *(u32 *)rsp_src : 0;
 	r->h_after = qs_fnv(req_src, req_len);
 	memcpy(r->rsp, rsp_src, min_t(u32, rsp_len, DAGU_DUMP_DATA_MAX));
-	seq = ++qs_dump_seq;
-	r->seq = seq;
-	r->magic = DAGU_DUMP_MAGIC;
-	r->crc = crc32_le(~0u, (u8 *)r, offsetof(struct dagu_dump_rec, crc));
-	dst = (u8 *)qs_dump_map + (seq % DAGU_DUMP_NR) * DAGU_DUMP_STRIDE;
-	memcpy(dst, r, sizeof(*r));
-	dcache_clean_poc((unsigned long)dst,
-			 (unsigned long)dst + DAGU_DUMP_STRIDE);
+	qs_dump_emit(r);
 	mutex_unlock(&qs_dump_lock);
 }
 
@@ -1166,6 +1172,13 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	}
 	dev_err(qs_dev, "debug dump channel phys=%llx map=%px rec=%px\n",
 		(unsigned long long)DAGU_DUMP_BASE, qs_dump_map, qs_dump_rec);
+	if (qs_dump_map && qs_dump_rec) {
+		/* boot marker so the host can tell "probe ran" from "no latch" */
+		memset(qs_dump_rec, 0, sizeof(*qs_dump_rec));
+		qs_dump_rec->cmd = 0x4d41524bu; /* "MARK" */
+		qs_dump_rec->h_cfu = 0x11111111u;
+		qs_dump_emit(qs_dump_rec);
+	}
 
 	ret = misc_register(&qs_misc);
 	if (ret) {
