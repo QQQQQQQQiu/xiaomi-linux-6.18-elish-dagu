@@ -34,10 +34,7 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/io.h>
-#include <linux/crc32.h>
 #include <linux/delay.h>
-#include <asm/cacheflush.h>
-#include <asm/page.h>
 #include <linux/elf.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
 #include <linux/jiffies.h>
@@ -253,67 +250,8 @@ static int qs_query_feature(u32 feature, u32 *version)
 	return 0;
 }
 
-/*
- * Debug capture channel that does not rely on the ramoops console text.
- * Every SEND_CMD attempt is copied verbatim (request before the SMC call,
- * response after it) into a dedicated no-map reserved-memory carveout at
- * 0x86200000 (1MB inside the stock no-map pil_camera_region, 5MB).  Both
- * the 6.18 and the TWRP 7.0 kernels reserve that region and never touch it
- * during a boot that stops before the camera stack (the area reads back as
- * zeros across TWRP boots), while /dev/mem in TWRP can map it.  The region
- * is written through a cacheable mapping and explicitly cleaned to the
- * point of coherency, so it survives a reset and can be read back from
- * TWRP via /dev/mem even when the Android boot fails early.  Each record
- * carries a magic and a CRC32 so the host side can reject torn records.
- */
-#define DAGU_DUMP_BASE		0x086200000ULL
-#define DAGU_DUMP_SIZE		0x00100000
-#define DAGU_DUMP_NR		256
-#define DAGU_DUMP_STRIDE	2048
-#define DAGU_DUMP_DATA_MAX	768
-#define DAGU_DUMP_MAGIC		0x44475550u /* "DGUP" */
-
-/* Fallback persistent channel: raw blocks in the unused tail of /misc. */
-#define DAGU_DUMP_BDEV_OFF	0x00100000ULL
-#define DAGU_DUMP_BDEV_NR	64
-static const char *const qs_dump_bdevs[] = {
-	"/dev/block/sda11",
-	"/dev/block/by-name/misc",
-	"/dev/block/platform/soc/1d84000.ufshc/by-name/misc",
-	"/dev/block/bootdevice/by-name/misc",
-};
-
-struct dagu_dump_rec {
-	u32 magic;
-	u32 seq;
-	u64 req_phys;
-	u64 rsp_phys;
-	u32 cmd;
-	u32 rsp0;
-	s32 smc_ret;
-	u32 res0;
-	u32 res1;
-	u32 res2;
-	u32 req_len;
-	u32 rsp_len;
-	u32 req_off;
-	u32 rsp_off;
-	u32 wl;
-	u32 sb_size;
-	u32 h_cfu;
-	u32 h_sbv;
-	u32 h_after;
-	u32 app_id;
-	u32 reserved[2];
-	u8 req[DAGU_DUMP_DATA_MAX];
-	u8 rsp[DAGU_DUMP_DATA_MAX];
-	u32 crc;
-};
-
-static void *qs_dump_map;
-static struct dagu_dump_rec *qs_dump_rec;
-static DEFINE_MUTEX(qs_dump_lock);
-static u32 qs_dump_seq;
+static u32 qs_dbg_seq;
+static DEFINE_SPINLOCK(qs_dbg_lock);
 
 static u32 qs_fnv(const void *p, size_t len)
 {
@@ -327,83 +265,86 @@ static u32 qs_fnv(const void *p, size_t len)
 	return h;
 }
 
-static struct dagu_dump_rec *qs_dump_prep(struct qs_client *c, u32 req_off,
-					  u32 rsp_off, u32 req_len,
-					  u32 rsp_len, phys_addr_t req_phys,
-					  phys_addr_t rsp_phys, bool wl)
+/*
+ * The ramoops console record on this board suffers deterministic per-byte
+ * corruption in several places, so debug values are repeated at different
+ * offsets; the host decoder does a majority vote per hex digit.
+ */
+static void qs_dbg_val(char tag, u32 seq, u32 val)
 {
-	struct dagu_dump_rec *r = qs_dump_rec;
-	u8 *rq = (u8 *)c->bounce + req_off;
+	char buf[160];
+	int p, i;
 
-	if (!r)
-		return NULL;
-	mutex_lock(&qs_dump_lock);
-	memset(r, 0, sizeof(*r));
-	r->req_phys = req_phys;
-	r->rsp_phys = rsp_phys;
-	r->req_len = req_len;
-	r->rsp_len = rsp_len;
-	r->req_off = req_off;
-	r->rsp_off = rsp_off;
-	r->wl = wl;
-	r->sb_size = c->sb_size;
-	r->app_id = c->app_id;
-	r->cmd = req_len >= 4 ? *(u32 *)rq : 0;
-	r->h_cfu = qs_fnv(rq, req_len);
-	r->h_sbv = qs_fnv((u8 *)c->sb_vaddr + req_off, req_len);
-	memcpy(r->req, rq, min_t(u32, req_len, DAGU_DUMP_DATA_MAX));
-	return r;
+	p = scnprintf(buf, sizeof(buf), "ZQ%c%03x ", tag, seq & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
 }
 
-static void qs_dump_emit(struct dagu_dump_rec *r)
+static void qs_dbg_word(u32 idx, u32 val)
 {
-	u32 seq = ++qs_dump_seq;
-	struct file *f;
-	loff_t pos;
+	char buf[160];
+	int p, i;
 
-	r->seq = seq;
-	r->magic = DAGU_DUMP_MAGIC;
-	r->crc = crc32_le(~0u, (u8 *)r, offsetof(struct dagu_dump_rec, crc));
-	if (qs_dump_map) {
-		u8 *dst = (u8 *)qs_dump_map +
-			  (seq % DAGU_DUMP_NR) * DAGU_DUMP_STRIDE;
-
-		memcpy(dst, r, DAGU_DUMP_STRIDE);
-		dcache_clean_poc((unsigned long)dst,
-				 (unsigned long)dst + DAGU_DUMP_STRIDE);
-	}
-	{
-		int bi, ok = -1;
-
-		for (bi = 0; bi < ARRAY_SIZE(qs_dump_bdevs) && seq <= DAGU_DUMP_BDEV_NR; bi++) {
-			f = filp_open(qs_dump_bdevs[bi], O_WRONLY | O_LARGEFILE, 0);
-			if (IS_ERR(f))
-				continue;
-			pos = DAGU_DUMP_BDEV_OFF + (loff_t)seq * DAGU_DUMP_STRIDE;
-			if (kernel_write(f, r, DAGU_DUMP_STRIDE, &pos) ==
-			    DAGU_DUMP_STRIDE)
-				ok = bi;
-			filp_close(f, NULL);
-			if (ok >= 0)
-				break;
-		}
-	}
+	p = scnprintf(buf, sizeof(buf), "ZW%03x ", idx & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
 }
 
-static void qs_dump_finish(struct dagu_dump_rec *r, int ret, const u64 *res,
-			   u8 *rsp_src, u32 rsp_len, u8 *req_src, u32 req_len)
+/*
+ * Triple-rotation dump: ramoops damages fixed byte offsets deterministically,
+ * so 7 identical copies still share the same corrupted bit.  Repeating each
+ * word rotated by 11 and 22 bits moves the damaged characters to different
+ * logical bit positions; the host decoder does a 2-of-3 bit vote per bit.
+ */
+static void qs_dbg_rot(char tag, u32 idx, u32 val)
 {
-	if (!r)
-		return;
-	r->smc_ret = ret;
-	r->res0 = (u32)res[0];
-	r->res1 = (u32)res[1];
-	r->res2 = (u32)res[2];
-	r->rsp0 = rsp_len >= 4 ? *(u32 *)rsp_src : 0;
-	r->h_after = qs_fnv(req_src, req_len);
-	memcpy(r->rsp, rsp_src, min_t(u32, rsp_len, DAGU_DUMP_DATA_MAX));
-	qs_dump_emit(r);
-	mutex_unlock(&qs_dump_lock);
+	char buf[230];
+	int p, i;
+
+	p = scnprintf(buf, sizeof(buf), "Z%c%03x ", tag, idx & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", rol32(val, 11));
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", rol32(val, 22));
+	pr_err("%s\n", buf);
+}
+
+/* pre-SMC snapshot of the tail of the request buffer */
+static void qs_dbg_word_pre(u32 idx, u32 val)
+{
+	char buf[160];
+	int p, i;
+
+	p = scnprintf(buf, sizeof(buf), "ZV%03x ", idx & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
+}
+
+/*
+ * Single-line summary tying the fields of one SEND_CMD together even if
+ * unrelated kernel messages interleave: every value is repeated 3 times.
+ */
+static void qs_dbg_mix(u32 seq, u32 cmd, u32 status, u32 hpre, u32 hshm,
+		       u32 hpost, u32 ret, u32 res0, u32 req_len, u32 rsp_len)
+{
+	u32 v[10];
+	char buf[520];
+	int p = 0, i, j;
+
+	v[0] = cmd; v[1] = status; v[2] = hpre; v[3] = hshm; v[4] = hpost;
+	v[5] = ret; v[6] = res0; v[7] = req_len; v[8] = rsp_len; v[9] = 0x5a5a5a5a;
+	p += scnprintf(buf + p, sizeof(buf) - p, "ZX%03x ", seq & 0xfff);
+	for (i = 0; i < 10; i++) {
+		for (j = 0; j < 3; j++)
+			p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", v[i]);
+		p += scnprintf(buf + p, sizeof(buf) - p, "| ");
+	}
+	pr_err("%s\n", buf);
 }
 
 static int qs_send_cmd_scm(struct qs_client *c, bool whitelist,
@@ -926,6 +867,7 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		u32 req_off, rsp_off;
 		phys_addr_t req_phys, rsp_phys;
 		u64 res[3] = {}, res2[3] = {};
+		u32 h_cfu, h_sbv, h_after;
 		bool wl;
 
 		if (copy_from_user(&req, argp, sizeof(req)))
@@ -993,6 +935,8 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		mb();
 		req_phys = c->bounce_phys + req_off;
 		rsp_phys = c->bounce_phys + rsp_off;
+		h_cfu = qs_fnv((u8 *)c->bounce + req_off, req.cmd_req_len);
+		h_sbv = qs_fnv((u8 *)c->sb_vaddr + req_off, req.cmd_req_len);
 
 		/*
 		 * The whitelist SEND_DATA command takes an extra sglistinfo
@@ -1017,22 +961,75 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		 */
 		wl = false;
 		{
-			struct dagu_dump_rec *dr;
+			u32 sq;
+			u32 rw[4] = {}, ww[4] = {};
+			const u32 *p;
+			unsigned long fl;
+			u32 i, nw;
 
-			dr = qs_dump_prep(c, req_off, rsp_off, req.cmd_req_len,
-					  req.resp_len, req_phys, rsp_phys, wl);
+			spin_lock_irqsave(&qs_dbg_lock, fl);
+			sq = ++qs_dbg_seq;
+			spin_unlock_irqrestore(&qs_dbg_lock, fl);
+
+			p = (const u32 *)((u8 *)c->bounce + req_off);
+			rw[0] = p[0]; rw[1] = p[1]; rw[2] = p[2]; rw[3] = p[3];
+			nw = (req.cmd_req_len + 3) / 4;
+			if (nw > 140)
+				nw = 140;
+			if (rw[0] == 0x210f && nw >= 96) {
+				u32 lo = nw > 108 ? nw - 28 : 0;
+
+				spin_lock_irqsave(&qs_dbg_lock, fl);
+				for (i = lo; i < nw; i++)
+					qs_dbg_word_pre(i, p[i]);
+				/* Full triple-rotation dump of the begin request */
+				for (i = 0; i < nw; i++)
+					qs_dbg_rot('R', i, p[i]);
+				spin_unlock_irqrestore(&qs_dbg_lock, fl);
+			}
 			ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
 					      rsp_phys, req.resp_len, res);
 			dma_rmb();
-			qs_dump_finish(dr, ret, res,
-				       (u8 *)c->bounce + rsp_off, req.resp_len,
-				       (u8 *)c->bounce + req_off,
-				       req.cmd_req_len);
-			pr_err("qseecom: SEND_CMD[%s] app=%u req=%u rsp=%u ret=%d res=%llu rsp0=%x\n",
-			       wl ? "wl" : "legacy", c->app_id,
-			       req.cmd_req_len, req.resp_len, ret, res[0],
-			       req.resp_len >= 4 ?
-			       *(u32 *)((u8 *)c->bounce + rsp_off) : 0);
+			p = (const u32 *)((u8 *)c->bounce + rsp_off);
+			ww[0] = p[0]; ww[1] = p[1]; ww[2] = p[2]; ww[3] = p[3];
+			h_after = qs_fnv((u8 *)c->bounce + req_off,
+					 req.cmd_req_len);
+
+			spin_lock_irqsave(&qs_dbg_lock, fl);
+			qs_dbg_mix(sq, rw[0], ww[0], h_cfu, h_sbv, h_after,
+				   (u32)ret, (u32)res[0], req.cmd_req_len,
+				   req.resp_len);
+			qs_dbg_val('A', sq, req.cmd_req_len);
+			qs_dbg_val('B', sq, req.resp_len);
+			qs_dbg_val('C', sq, ((wl ? 0x100 : 0) |
+					     ((u32)ret & 0xffff)));
+			qs_dbg_val('D', sq, (u32)res[0]);
+			qs_dbg_val('E', sq, (u32)res[2]);
+			qs_dbg_val('F', sq, rw[0]);
+			qs_dbg_val('G', sq, rw[1]);
+			qs_dbg_val('H', sq, rw[2]);
+			qs_dbg_val('I', sq, rw[3]);
+			qs_dbg_val('J', sq, ww[0]);
+			qs_dbg_val('K', sq, ww[1]);
+			qs_dbg_val('L', sq, ww[2]);
+			qs_dbg_val('M', sq, ww[3]);
+			qs_dbg_val('N', sq, h_cfu);
+			qs_dbg_val('O', sq, h_sbv);
+			qs_dbg_val('P', sq, h_after);
+			if (rw[0] == 0x210f && nw >= 96) {
+				const u32 *rp = (const u32 *)((u8 *)c->bounce +
+							      rsp_off);
+				for (i = 0; i < 64; i++)
+					qs_dbg_rot('S', i, rp[i]);
+			}
+			if (ww[0] != 0 || ret || res[0]) {
+				const u32 *rwp = (const u32 *)((u8 *)c->bounce +
+							       req_off);
+
+				for (i = 0; i < nw; i++)
+					qs_dbg_word(i, rwp[i]);
+			}
+			spin_unlock_irqrestore(&qs_dbg_lock, fl);
 		}
 		/*
 		 * TZ may write back into the request buffer (in-place blob
@@ -1065,20 +1062,10 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			wl ? "whitelist" : "legacy", ret, res[0],
 			wl ? "legacy" : "whitelist");
 		if (wl || c->sg_tbl) {
-			struct dagu_dump_rec *dr;
-
 			memset((u8 *)c->bounce + rsp_off, 0, req.resp_len);
-			dr = qs_dump_prep(c, req_off, rsp_off,
-					  req.cmd_req_len, req.resp_len,
-					  req_phys, rsp_phys, !wl);
 			ret = qs_send_cmd_scm(c, !wl, req_phys,
 					      req.cmd_req_len, rsp_phys,
 					      req.resp_len, res2);
-			dma_rmb();
-			qs_dump_finish(dr, ret, res2,
-				       (u8 *)c->bounce + rsp_off, req.resp_len,
-				       (u8 *)c->bounce + req_off,
-				       req.cmd_req_len);
 			if (copy_to_user((void __user *)rsp_uva,
 					 (u8 *)c->bounce + rsp_off,
 					 req.resp_len))
@@ -1191,33 +1178,6 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	dev_err(qs_dev, "whitelist SEND_DATA: supported=%d (feature 0x%x)\n",
 		 qs_whitelist_supported, qs_whitelist_version);
 
-	if (!qs_dump_rec)
-		qs_dump_rec = kzalloc(DAGU_DUMP_STRIDE, GFP_KERNEL);
-	if (!qs_dump_map) {
-		phys_addr_t pa = DAGU_DUMP_BASE;
-
-		if (pfn_is_map_memory(__phys_to_pfn(pa))) {
-			qs_dump_map = __va(pa);
-		} else {
-			qs_dump_map = memremap(pa, DAGU_DUMP_SIZE,
-					       MEMREMAP_WB);
-			if (IS_ERR_OR_NULL(qs_dump_map)) {
-				qs_dump_map = ioremap(pa, DAGU_DUMP_SIZE);
-				if (IS_ERR_OR_NULL(qs_dump_map))
-					qs_dump_map = NULL;
-			}
-		}
-	}
-	dev_err(qs_dev, "debug dump channel phys=%llx map=%px rec=%px\n",
-		(unsigned long long)DAGU_DUMP_BASE, qs_dump_map, qs_dump_rec);
-	if (qs_dump_map && qs_dump_rec) {
-		/* boot marker so the host can tell "probe ran" from "no latch" */
-		memset(qs_dump_rec, 0, sizeof(*qs_dump_rec));
-		qs_dump_rec->cmd = 0x4d41524bu; /* "MARK" */
-		qs_dump_rec->h_cfu = 0x11111111u;
-		qs_dump_emit(qs_dump_rec);
-	}
-
 	ret = misc_register(&qs_misc);
 	if (ret) {
 		dev_err(qs_dev, "misc_register(/dev/qseecom) failed: %d\n", ret);
@@ -1246,7 +1206,6 @@ static int __init dagu_qseecom_init(void)
 {
 	int ret;
 
-	msleep(30000); /* timing probe: is this driver initcall reached? */
 	ret = platform_driver_register(&dagu_qseecom_driver);
 	if (ret)
 		return ret;
