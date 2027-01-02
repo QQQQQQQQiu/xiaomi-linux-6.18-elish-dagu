@@ -274,9 +274,14 @@ static int qs_query_feature(u32 feature, u32 *version)
 #define DAGU_DUMP_MAGIC		0x44475550u /* "DGUP" */
 
 /* Fallback persistent channel: raw blocks in the unused tail of /misc. */
-#define DAGU_DUMP_BDEV		"/dev/block/by-name/misc"
 #define DAGU_DUMP_BDEV_OFF	0x00100000ULL
 #define DAGU_DUMP_BDEV_NR	64
+static const char *const qs_dump_bdevs[] = {
+	"/dev/block/sda11",
+	"/dev/block/by-name/misc",
+	"/dev/block/platform/soc/1d84000.ufshc/by-name/misc",
+	"/dev/block/bootdevice/by-name/misc",
+};
 
 struct dagu_dump_rec {
 	u32 magic;
@@ -367,14 +372,23 @@ static void qs_dump_emit(struct dagu_dump_rec *r)
 		dcache_clean_poc((unsigned long)dst,
 				 (unsigned long)dst + DAGU_DUMP_STRIDE);
 	}
-	if (seq <= DAGU_DUMP_BDEV_NR) {
-		f = filp_open(DAGU_DUMP_BDEV, O_WRONLY | O_LARGEFILE, 0);
-		if (!IS_ERR(f)) {
-			pos = DAGU_DUMP_BDEV_OFF +
-			      (loff_t)seq * DAGU_DUMP_STRIDE;
-			kernel_write(f, r, DAGU_DUMP_STRIDE, &pos);
+	{
+		int bi, ok = -1;
+
+		for (bi = 0; bi < ARRAY_SIZE(qs_dump_bdevs) && seq <= DAGU_DUMP_BDEV_NR; bi++) {
+			f = filp_open(qs_dump_bdevs[bi], O_WRONLY | O_LARGEFILE, 0);
+			if (IS_ERR(f))
+				continue;
+			pos = DAGU_DUMP_BDEV_OFF + (loff_t)seq * DAGU_DUMP_STRIDE;
+			if (kernel_write(f, r, DAGU_DUMP_STRIDE, &pos) ==
+			    DAGU_DUMP_STRIDE)
+				ok = bi;
 			filp_close(f, NULL);
+			if (ok >= 0)
+				break;
 		}
+		if (r->cmd == 0x210fu)
+			msleep(ok >= 0 ? 1000 * (ok + 1) : 8000);
 	}
 }
 
@@ -1198,6 +1212,7 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	}
 	dev_err(qs_dev, "debug dump channel phys=%llx map=%px rec=%px\n",
 		(unsigned long long)DAGU_DUMP_BASE, qs_dump_map, qs_dump_rec);
+	msleep(qs_dump_map ? 2000 : 12000);
 	if (qs_dump_map && qs_dump_rec) {
 		/* boot marker so the host can tell "probe ran" from "no latch" */
 		memset(qs_dump_rec, 0, sizeof(*qs_dump_rec));
