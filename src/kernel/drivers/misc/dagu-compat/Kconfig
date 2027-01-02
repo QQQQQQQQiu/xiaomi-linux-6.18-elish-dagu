@@ -1,0 +1,28 @@
+config DAGU_ION_COMPAT
+	bool "dagu legacy /dev/ion shim for Android vendor TEE"
+	depends on ARCH_QCOM
+	depends on QCOM_TZMEM
+	help
+	  Minimal legacy /dev/ion implementation (ION_IOC_ALLOC returning a
+	  contiguous dma-buf fd) so the Android 12 vendor libQSEEComAPI.so
+	  and other msm ion users can allocate physically contiguous shared
+	  memory for TrustZone.  Buffers are registered with the TZ shared
+	  memory bridge so QTEE can access them by physical address.
+
+config DAGU_QSEECOM_COMPAT
+	bool "dagu legacy /dev/qseecom compat for Android vendor TEE"
+	depends on QCOM_QSEECOM
+	select DAGU_ION_COMPAT
+	help
+	  Bridges the downstream 4.19 /dev/qseecom ioctl ABI used by the
+	  Android 12 vendor keymaster@4.0 / gatekeeper HALs onto the mainline
+	  qcom_scm QSEECOM SCM transport (APP_LOOKUP / APP_START / APP_SEND /
+	  APP_SHUTDOWN and service image loading).
+
+config DAGU_ASHMEM_COMPAT
+	bool "dagu legacy /dev/ashmem for Android vendor userspace"
+	default y
+	help
+	  Android ashmem compatibility driver (from the elish 6.18 port) so
+	  Android 12 vendor gralloc/HWC and other legacy userspace keep
+	  working with the Android 15/16 GSI on dagu.

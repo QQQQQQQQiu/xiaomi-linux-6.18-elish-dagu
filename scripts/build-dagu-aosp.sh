@@ -159,6 +159,11 @@ stage_patch() {
     fi
   done
 
+  # dagu AOSP 需要 mainline 不导出的 QSEECOM SCM 入口（APP_START/SHUTDOWN/
+  # LOAD_SERVICES/任意 SEND_DATA 形式），与 7.0 移植相同的幂等源码注入。
+  log "注入 qcom_scm_qseecom_raw_call..."
+  python3 "${ROOT_DIR}/scripts/dagu-aosp-patch-qcom-scm.py" "${SRC_DIR}"
+
   log "覆盖 src/kernel 板级与驱动源文件..."
   cp -a "${ROOT_DIR}/src/kernel/." "${SRC_DIR}/"
 
