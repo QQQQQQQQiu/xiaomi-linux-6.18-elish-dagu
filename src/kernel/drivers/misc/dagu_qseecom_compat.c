@@ -20,6 +20,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/bitops.h>
 #include <linux/module.h>
 #include <linux/fs.h>
 #include <linux/file.h>
@@ -288,6 +289,27 @@ static void qs_dbg_word(u32 idx, u32 val)
 	p = scnprintf(buf, sizeof(buf), "ZW%03x ", idx & 0xfff);
 	for (i = 0; i < 7; i++)
 		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
+}
+
+/*
+ * Triple-rotation dump: ramoops damages fixed byte offsets deterministically,
+ * so 7 identical copies still share the same corrupted bit.  Repeating each
+ * word rotated by 11 and 22 bits moves the damaged characters to different
+ * logical bit positions; the host decoder does a 2-of-3 bit vote per bit.
+ */
+static void qs_dbg_rot(char tag, u32 idx, u32 val)
+{
+	char buf[230];
+	int p, i;
+
+	p = scnprintf(buf, sizeof(buf), "Z%c%03x ", tag, idx & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", rol32(val, 11));
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", rol32(val, 22));
 	pr_err("%s\n", buf);
 }
 
@@ -960,6 +982,9 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				spin_lock_irqsave(&qs_dbg_lock, fl);
 				for (i = lo; i < nw; i++)
 					qs_dbg_word_pre(i, p[i]);
+				/* Full triple-rotation dump of the begin request */
+				for (i = 0; i < nw; i++)
+					qs_dbg_rot('R', i, p[i]);
 				spin_unlock_irqrestore(&qs_dbg_lock, fl);
 			}
 			ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
@@ -991,6 +1016,12 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			qs_dbg_val('N', sq, h_cfu);
 			qs_dbg_val('O', sq, h_sbv);
 			qs_dbg_val('P', sq, h_after);
+			if (rw[0] == 0x210f && nw >= 96) {
+				const u32 *rp = (const u32 *)((u8 *)c->bounce +
+							      rsp_off);
+				for (i = 0; i < 64; i++)
+					qs_dbg_rot('S', i, rp[i]);
+			}
 			if (ww[0] != 0 || ret || res[0]) {
 				const u32 *rwp = (const u32 *)((u8 *)c->bounce +
 							       req_off);
