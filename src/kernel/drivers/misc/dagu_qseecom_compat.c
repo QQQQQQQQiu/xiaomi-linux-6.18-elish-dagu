@@ -1172,6 +1172,8 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	}
 	dev_err(qs_dev, "debug dump channel phys=%llx map=%px rec=%px\n",
 		(unsigned long long)DAGU_DUMP_BASE, qs_dump_map, qs_dump_rec);
+	if (!qs_dump_map)
+		msleep(8000); /* timing probe: visible as longer boot */
 	if (qs_dump_map && qs_dump_rec) {
 		/* boot marker so the host can tell "probe ran" from "no latch" */
 		memset(qs_dump_rec, 0, sizeof(*qs_dump_rec));
