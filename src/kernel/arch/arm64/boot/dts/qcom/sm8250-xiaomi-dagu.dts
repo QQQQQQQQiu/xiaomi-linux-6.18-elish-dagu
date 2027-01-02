@@ -10,6 +10,8 @@
 #include "sm8250-xiaomi-dagu-gpu.dtsi"
 #include "sm8250-xiaomi-dagu-refgen.dtsi"
 #include "sm8250-xiaomi-dagu-touch.dtsi"
+/* dagu QHEE 规避层：必须最后 include，压过前面所有 dtsi 的启用/连接配置 */
+#include "sm8250-xiaomi-dagu-qhee-fixups.dtsi"
 
 /*
  * Dagu 的 CAF ABL 修补的是名为 "memory" 的节点而不是 memory@80000000；

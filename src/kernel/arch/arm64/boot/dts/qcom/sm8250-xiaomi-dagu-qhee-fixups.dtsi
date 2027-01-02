@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * dagu QHEE bring-up fixups (phase 1), ported from the verified 7.0 port.
+ *
+ * The dagu QHEE (S-EL1/EL3 firmware) rejects several classes of register
+ * access from Linux:
+ *
+ *  1. BCM interconnect votes: rpmh_write_batch() never receives its AMC
+ *     completion (-ETIMEDOUT).  dwc3_qcom / ufshcd / msm_mdss probe tear
+ *     down on that error, and cpufreq/opp tables EPROBE_DEFER.  The
+ *     bootloader already trained every NoC path Linux needs, so deleting
+ *     the icc properties makes of_icc_get() return NULL and the drivers
+ *     simply skip the vote.  INTERCONNECT_QCOM_SM8250 must also stay off.
+ *
+ *  2. GENI SE probe: geni_load_se_firmware() writes QUPV3 wrapper CSRs
+ *     (QUPV3_COMMON_CFG / SE_AHB_M_CFG / COMMON_CGC_CTRL) that this QHEE
+ *     rejects; the board watchdogs straight back to fastboot.  Phase 1
+ *     disables every GENI SE until the per-SE IRAM + skip-wrapper patches
+ *     (7.0 dagu-geni-*-experiment.dtsi + kernel geni patches) are ported.
+ *
+ *  3. GPI DMA: FIFO-only; QCOM_GPI_DMA stays off.
+ */
+
+/* USB: ABL already trained this NoC path; skip the vote so the UDC appears. */
+&usb_1 {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+
+/* MDSS/DSI: same BCM-voter timeout; splash already trained MDP ports 0/1. */
+&mdss {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+&mdss_dsi0 {
+	/* elish-common sets qcom,sync-dual-dsi; mainline then skips DSI_0 TX
+	 * and only broadcasts from DSI_1.  Dual write talks to both hosts. */
+	/delete-property/ qcom,sync-dual-dsi;
+};
+&mdss_dsi1 {
+	/delete-property/ qcom,sync-dual-dsi;
+};
+
+/* UFS: without this the block device never enumerates (PID1 dies). */
+&ufs_mem_hc {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+
+/* Keep operating-points-v2 (ufshcd_init_clocks needs it); only drop icc. */
+
+/* PCIe (Wi-Fi): skip votes; ath11k still enumerates. */
+&pcie0 {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+
+/* GPU */
+&gpu {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+
+/* cpufreq: EPSS still programs frequency through the HW LUT without icc. */
+&cpu0 { /delete-property/ interconnects; };
+&cpu1 { /delete-property/ interconnects; };
+&cpu2 { /delete-property/ interconnects; };
+&cpu3 { /delete-property/ interconnects; };
+&cpu4 { /delete-property/ interconnects; };
+&cpu5 { /delete-property/ interconnects; };
+&cpu6 { /delete-property/ interconnects; };
+&cpu7 { /delete-property/ interconnects; };
+
+/*
+ * Phase 1: all GENI SEs off (touch, amps, gauges, backlight, BT uart).
+ * Re-enable per SE after porting the 7.0 geni skip-wrapper patches.
+ */
+&gpi_dma0 { status = "disabled"; };
+&gpi_dma1 { status = "disabled"; };
+&gpi_dma2 { status = "disabled"; };
+
+&i2c0  { status = "disabled"; };
+&i2c1  { status = "disabled"; };
+&i2c2  { status = "disabled"; };
+&i2c3  { status = "disabled"; };
+&i2c4  { status = "disabled"; };
+&i2c5  { status = "disabled"; };
+&i2c6  { status = "disabled"; };
+&i2c7  { status = "disabled"; };
+&i2c8  { status = "disabled"; };
+&i2c9  { status = "disabled"; };
+&i2c10 { status = "disabled"; };
+&i2c11 { status = "disabled"; };
+&i2c12 { status = "disabled"; };
+&i2c13 { status = "disabled"; };
+&i2c14 { status = "disabled"; };
+&i2c15 { status = "disabled"; };
+&i2c16 { status = "disabled"; };
+&i2c17 { status = "disabled"; };
+&i2c18 { status = "disabled"; };
+&i2c19 { status = "disabled"; };
+
+&spi0  { status = "disabled"; };
+&spi1  { status = "disabled"; };
+&spi2  { status = "disabled"; };
+&spi3  { status = "disabled"; };
+&spi4  { status = "disabled"; };
+&spi5  { status = "disabled"; };
+&spi6  { status = "disabled"; };
+&spi7  { status = "disabled"; };
+&spi8  { status = "disabled"; };
+&spi9  { status = "disabled"; };
+&spi10 { status = "disabled"; };
+&spi11 { status = "disabled"; };
+&spi12 { status = "disabled"; };
+&spi13 { status = "disabled"; };
+&spi14 { status = "disabled"; };
+&spi15 { status = "disabled"; };
+&spi16 { status = "disabled"; };
+&spi17 { status = "disabled"; };
+&spi18 { status = "disabled"; };
+&spi19 { status = "disabled"; };
+
+&uart2  { status = "disabled"; };
+&uart3  { status = "disabled"; };
+&uart4  { status = "disabled"; };
+&uart5  { status = "disabled"; };
+&uart6  { status = "disabled"; };
+&uart7  { status = "disabled"; };
+&uart8  { status = "disabled"; };
+&uart9  { status = "disabled"; };
+&uart10 { status = "disabled"; };
+&uart11 { status = "disabled"; };
+&uart12 { status = "disabled"; };
+&uart13 { status = "disabled"; };
+&uart14 { status = "disabled"; };
+&uart15 { status = "disabled"; };
+&uart16 { status = "disabled"; };
+&uart17 { status = "disabled"; };
+
+/* Venus pulls video-mem ICC at probe; defer until the venus ICC stub port. */
+&venus { status = "disabled"; };
