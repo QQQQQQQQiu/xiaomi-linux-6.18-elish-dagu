@@ -932,7 +932,12 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (!c->sg_tbl || !c->sg_tbl_phys)
 			pr_warn("qseecom: SEND_CMD no sglistinfo table\n");
 
-		wl = qs_whitelist_supported && c->sg_tbl;
+		/* Experiment: force legacy 5-argument SEND_DATA (cmd=0x01), the
+		 * transport proven by the elish 6.18 port for keymaster64 on this
+		 * SM8250 TZ.  Whitelist 7-arg (cmd=0x06) made TZ accept the SCM but
+		 * keymaster begin() still failed with KM_ERROR_INCOMPATIBLE_BLOCK_MODE(-8).
+		 */
+		wl = false;
 		{
 			u32 sq;
 			u32 rw[4] = {}, ww[4] = {};
