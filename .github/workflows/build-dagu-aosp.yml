@@ -3,6 +3,9 @@ name: Build Dagu AOSP Kernel 6.18
 # 为小米平板 5 Pro 12.4 (dagu) 构建 Linux 6.18.32 AOSP 内核与 boot.img。
 # 手动触发时可传入 AOSP ROM 的基础 boot.img / vendor_boot.img 地址，
 # 工作流会保留其 ramdisk/os_version 并替换内核与 DTB；未提供时输出独立内核 boot.img。
+# 注意：push 触发的自动构建统一由 build-dagu-aosp-anykernel.yml 承担（产出 AK3 刷机包）；
+# 本工作流仅用于需要独立 boot.img/vendor_boot.img 时手动 workflow_dispatch 运行，
+# 避免每次 push 同时跑两份相同内核构建（两工作流 paths 过滤此前重叠）。
 
 on:
   workflow_dispatch:
@@ -27,24 +30,6 @@ on:
         required: false
         type: string
         default: ''
-  push:
-    branches:
-      - dev
-      - dev-elish-dagu
-      - main
-    paths:
-      - '.github/workflows/build-dagu-aosp.yml'
-      - 'config/dagu-6.18.32-aosp.fragment'
-      - 'config/dagu-6.18.32-ksu.fragment'
-      - 'patches/**'
-      - 'scripts/build-dagu-aosp.sh'
-      - 'scripts/pack-dagu-boot.py'
-      - 'src/kernel/arch/arm64/boot/dts/qcom/sm8250-xiaomi-dagu*'
-      - 'src/kernel/drivers/video/backlight/ktz8866.c'
-      - 'src/kernel/drivers/gpu/drm/panel/panel-novatek-nt36523.c'
-      - 'src/dual_fuel_gauge/**'
-      - 'src/ashmem_elish/**'
-
 permissions:
   contents: read
 
