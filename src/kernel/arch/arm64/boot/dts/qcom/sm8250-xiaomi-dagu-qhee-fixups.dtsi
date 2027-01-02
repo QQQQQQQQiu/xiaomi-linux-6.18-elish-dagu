@@ -130,12 +130,7 @@
 &uart8  { status = "disabled"; };
 &uart9  { status = "disabled"; };
 &uart10 { status = "disabled"; };
-&uart11 { status = "disabled"; };
 &uart12 { status = "disabled"; };
-&uart13 { status = "disabled"; };
-&uart14 { status = "disabled"; };
-&uart15 { status = "disabled"; };
-&uart16 { status = "disabled"; };
 &uart17 { status = "disabled"; };
 
 /* Venus pulls video-mem ICC at probe; defer until the venus ICC stub port. */
