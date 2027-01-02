@@ -256,13 +256,14 @@ static int qs_query_feature(u32 feature, u32 *version)
  * Debug capture channel that does not rely on the ramoops console text.
  * Every SEND_CMD attempt is copied verbatim (request before the SMC call,
  * response after it) into a dedicated no-map reserved-memory carveout at
- * 0xb1400000 (1MB, declared in sm8250-xiaomi-dagu.dts).  The region is
- * written through a cacheable mapping and explicitly cleaned to the point
- * of coherency, so it survives a reset and can be read back from TWRP via
- * /dev/mem even when the Android boot fails early.  Each record carries a
- * magic and a CRC32 so the host side can reject torn records.
+ * 0xb1000000 (1MB inside the stock no-map disp_rdump_region, which the
+ * TWRP kernel also exposes as reserved so /dev/mem mmap works there).  The
+ * region is written through a cacheable mapping and explicitly cleaned to
+ * the point of coherency, so it survives a reset and can be read back from
+ * TWRP via /dev/mem even when the Android boot fails early.  Each record
+ * carries a magic and a CRC32 so the host side can reject torn records.
  */
-#define DAGU_DUMP_BASE		0x0b1400000ULL
+#define DAGU_DUMP_BASE		0x0b1000000ULL
 #define DAGU_DUMP_SIZE		0x00100000
 #define DAGU_DUMP_NR		256
 #define DAGU_DUMP_STRIDE	2048

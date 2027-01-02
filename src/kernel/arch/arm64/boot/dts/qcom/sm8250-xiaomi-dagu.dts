@@ -55,14 +55,6 @@
 			pmsg-size = <0x100000>;
 			no-map;
 		};
-
-		/* dagu_qseecom_compat.c debug capture channel (raw SEND_CMD
-		 * request/response records, read back via /dev/mem in TWRP).
-		 */
-		dagu_dump@b1400000 {
-			reg = <0x0 0xb1400000 0x0 0x100000>;
-			no-map;
-		};
 	};
 };
 
