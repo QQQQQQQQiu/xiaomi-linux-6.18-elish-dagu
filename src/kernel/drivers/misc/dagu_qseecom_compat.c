@@ -387,8 +387,6 @@ static void qs_dump_emit(struct dagu_dump_rec *r)
 			if (ok >= 0)
 				break;
 		}
-		if (r->cmd == 0x210fu)
-			msleep(ok >= 0 ? 1000 * (ok + 1) : 8000);
 	}
 }
 
@@ -1212,7 +1210,6 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	}
 	dev_err(qs_dev, "debug dump channel phys=%llx map=%px rec=%px\n",
 		(unsigned long long)DAGU_DUMP_BASE, qs_dump_map, qs_dump_rec);
-	msleep(qs_dump_map ? 2000 : 12000);
 	if (qs_dump_map && qs_dump_rec) {
 		/* boot marker so the host can tell "probe ran" from "no latch" */
 		memset(qs_dump_rec, 0, sizeof(*qs_dump_rec));
@@ -1249,6 +1246,7 @@ static int __init dagu_qseecom_init(void)
 {
 	int ret;
 
+	msleep(30000); /* timing probe: is this driver initcall reached? */
 	ret = platform_driver_register(&dagu_qseecom_driver);
 	if (ret)
 		return ret;
