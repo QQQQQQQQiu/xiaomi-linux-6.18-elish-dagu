@@ -256,17 +256,17 @@ static int qs_query_feature(u32 feature, u32 *version)
  * Debug capture channel that does not rely on the ramoops console text.
  * Every SEND_CMD attempt is copied verbatim (request before the SMC call,
  * response after it) into a dedicated no-map reserved-memory carveout at
- * 0xb0210000 (512KB inside the ramoops ftrace zone 0xb0200000-0xb0300000,
- * which neither the 6.18 nor the TWRP 7.0 kernel touches during a normal
- * boot, while both kernels expose the whole 0xb0000000-0xb13fffff reserved
- * block to /dev/mem).  The region is written through a cacheable mapping
- * and explicitly cleaned to the point of coherency, so it survives a reset
- * and can be read back from TWRP via /dev/mem even when the Android boot
- * fails early.  Each record carries a magic and a CRC32 so the host side
- * can reject torn records.
+ * 0x86200000 (1MB inside the stock no-map pil_camera_region, 5MB).  Both
+ * the 6.18 and the TWRP 7.0 kernels reserve that region and never touch it
+ * during a boot that stops before the camera stack (the area reads back as
+ * zeros across TWRP boots), while /dev/mem in TWRP can map it.  The region
+ * is written through a cacheable mapping and explicitly cleaned to the
+ * point of coherency, so it survives a reset and can be read back from
+ * TWRP via /dev/mem even when the Android boot fails early.  Each record
+ * carries a magic and a CRC32 so the host side can reject torn records.
  */
-#define DAGU_DUMP_BASE		0x0b0210000ULL
-#define DAGU_DUMP_SIZE		0x00080000
+#define DAGU_DUMP_BASE		0x086200000ULL
+#define DAGU_DUMP_SIZE		0x00100000
 #define DAGU_DUMP_NR		256
 #define DAGU_DUMP_STRIDE	2048
 #define DAGU_DUMP_DATA_MAX	768
