@@ -122,14 +122,7 @@
 &spi19 { status = "disabled"; };
 
 &uart2  { status = "disabled"; };
-&uart3  { status = "disabled"; };
-&uart4  { status = "disabled"; };
-&uart5  { status = "disabled"; };
 &uart6  { status = "disabled"; };
-&uart7  { status = "disabled"; };
-&uart8  { status = "disabled"; };
-&uart9  { status = "disabled"; };
-&uart10 { status = "disabled"; };
 &uart12 { status = "disabled"; };
 &uart17 { status = "disabled"; };
 
