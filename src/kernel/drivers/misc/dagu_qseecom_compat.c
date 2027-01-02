@@ -363,7 +363,7 @@ static void qs_dump_emit(struct dagu_dump_rec *r)
 		u8 *dst = (u8 *)qs_dump_map +
 			  (seq % DAGU_DUMP_NR) * DAGU_DUMP_STRIDE;
 
-		memcpy(dst, r, sizeof(*r));
+		memcpy(dst, r, DAGU_DUMP_STRIDE);
 		dcache_clean_poc((unsigned long)dst,
 				 (unsigned long)dst + DAGU_DUMP_STRIDE);
 	}
@@ -372,7 +372,7 @@ static void qs_dump_emit(struct dagu_dump_rec *r)
 		if (!IS_ERR(f)) {
 			pos = DAGU_DUMP_BDEV_OFF +
 			      (loff_t)seq * DAGU_DUMP_STRIDE;
-			kernel_write(f, r, sizeof(*r), &pos);
+			kernel_write(f, r, DAGU_DUMP_STRIDE, &pos);
 			filp_close(f, NULL);
 		}
 	}
@@ -1180,7 +1180,7 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 		 qs_whitelist_supported, qs_whitelist_version);
 
 	if (!qs_dump_rec)
-		qs_dump_rec = kzalloc(sizeof(*qs_dump_rec), GFP_KERNEL);
+		qs_dump_rec = kzalloc(DAGU_DUMP_STRIDE, GFP_KERNEL);
 	if (!qs_dump_map) {
 		phys_addr_t pa = DAGU_DUMP_BASE;
 
