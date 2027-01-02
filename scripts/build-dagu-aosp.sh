@@ -140,7 +140,7 @@ stage_patch() {
           echo "  [AOSP 跳过] ${base} (HyperOS thermal_message 兼容层)"
           continue
           ;;
-        gki/0001-*)
+        0001-ack-elish-gki-fixes.patch)
           # ACK 源树专用：clk/genpd sync_state 修复依赖 ACK 的 clk_core 上下文，
           # mainline 6.18.32 无对应代码路径，直接应用会 3/4 hunk FAILED。
           echo "  [AOSP 跳过] ${base} (ACK GKI clk/genpd 修复，仅适用于 android17-6.18 ACK 源树)"
