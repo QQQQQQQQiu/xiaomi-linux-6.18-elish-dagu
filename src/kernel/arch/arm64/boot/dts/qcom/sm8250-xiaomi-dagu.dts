@@ -11,9 +11,48 @@
 #include "sm8250-xiaomi-dagu-refgen.dtsi"
 #include "sm8250-xiaomi-dagu-touch.dtsi"
 
+/*
+ * Dagu 的 CAF ABL 修补的是名为 "memory" 的节点而不是 memory@80000000；
+ * mainline sm8250.dtsi 的零尺寸 memory@80000000 占位节点会让 ABL 的 FDT
+ * 更新失败而直接进 fastboot（7.0 移植已验证），必须删除。
+ * reserved-memory 同理：sm8250.dtsi 的 carveout 偏移与 dagu 原厂 FDT 不同，
+ * 整体替换为原厂 dt-extract 的布局。
+ */
+/delete-node/ memory@80000000;
+/delete-node/ reserved-memory;
+
 / {
 	model = "Xiaomi Pad 5 Pro 12.4 (Wi-Fi)";
 	compatible = "xiaomi,dagu", "qcom,sm8250";
+
+	/* dagu: 2 x 4GB LPDDR5 (0x3bb00000 usable below 4GB hole + high bank) */
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x3bb00000>,
+		      <0x0 0xc0000000 0x1 0xc0000000>;
+	};
+
+	chosen {
+		stdout-path = "tty0";
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+#include "dagu-reserved-memory-stock.dtsi"
+
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0x0 0xb0000000 0x0 0x400000>;
+			record-size = <0x100000>;
+			console-size = <0x100000>;
+			ftrace-size = <0x100000>;
+			pmsg-size = <0x100000>;
+			no-map;
+		};
+	};
 };
 
 /*
