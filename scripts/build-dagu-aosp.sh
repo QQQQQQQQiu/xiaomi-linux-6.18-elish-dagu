@@ -164,6 +164,11 @@ stage_patch() {
   log "注入 qcom_scm_qseecom_raw_call..."
   python3 "${ROOT_DIR}/scripts/dagu-aosp-patch-qcom-scm.py" "${SRC_DIR}"
 
+  # soc@0 -> soc：Android boot_devices 路径与 dagu CAF ABL 都要求无单元地址的
+  # soc 节点（7.0 移植已验证，缺失时 ABL 放弃引导、vold 找不到分区）。
+  log "重命名 sm8250 soc 节点..."
+  python3 "${ROOT_DIR}/scripts/dagu-aosp-patch-dts.py" "${SRC_DIR}"
+
   log "覆盖 src/kernel 板级与驱动源文件..."
   cp -a "${ROOT_DIR}/src/kernel/." "${SRC_DIR}/"
 
