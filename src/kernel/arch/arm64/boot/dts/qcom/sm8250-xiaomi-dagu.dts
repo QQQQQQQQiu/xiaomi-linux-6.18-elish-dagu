@@ -18,12 +18,13 @@
  * reserved-memory 同理：sm8250.dtsi 的 carveout 偏移与 dagu 原厂 FDT 不同，
  * 整体替换为原厂 dt-extract 的布局。
  */
-/delete-node/ memory@80000000;
-/delete-node/ reserved-memory;
 
 / {
 	model = "Xiaomi Pad 5 Pro 12.4 (Wi-Fi)";
 	compatible = "xiaomi,dagu", "qcom,sm8250";
+
+	/delete-node/ memory@80000000;
+	/delete-node/ reserved-memory;
 
 	/* dagu: 2 x 4GB LPDDR5 (0x3bb00000 usable below 4GB hole + high bank) */
 	memory {
