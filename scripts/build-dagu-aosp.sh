@@ -129,7 +129,9 @@ stage_patch() {
     "${ROOT_DIR}"/patches/0001-*.patch \
     "${ROOT_DIR}"/patches/000[4-9]-*.patch \
     "${ROOT_DIR}"/patches/001[01689]-*.patch \
-    "${ROOT_DIR}"/patches/00[2-7][0-9]-*.patch; do
+    "${ROOT_DIR}"/patches/00[2-7][0-9]-*.patch \
+    "${ROOT_DIR}"/patches/008[0-9]-*.patch \
+    "${ROOT_DIR}"/patches/gki/*.patch; do
     [ -f "${pf}" ] || continue
     base="$(basename "${pf}")"
     if [ "${TARGET_OS}" = "aosp" ]; then

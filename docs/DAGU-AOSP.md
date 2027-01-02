@@ -43,7 +43,7 @@
 
 - **构建与配置隔离**：新增 `TARGET_OS=aosp`（`scripts/build-dagu-aosp.sh`），只使用 AOSP 配置片段 `config/dagu-6.18.32-aosp.fragment`；不构建任何 HyperOS 用户态组件（`elish618_composer3`、`elish618_audio`、`miface`、`MSLG`、Mi 服务、FPC/QTEE 模块等）。
 - **HyperOS 专用补丁剔除**：AOSP 构建跳过 `patches/0067-thermal-elish-mi-thermal-message.patch`（仅 `xiaomi,elish` 生效的 HyperOS `thermal_message` sysfs 兼容层）；其余主线/硬件补丁（UFS、USB、ath11k、tcpm、f2fs、qcom-pon 等）与 AOSP 兼容并保留。
-- **与上游 v6（`2271b63`）合并的衔接**：上游新增的 `0071-power-elish-smb5-icl-fcc-and-chargepump-fixes.patch`（电荷泵寄存器/OCP 修正，对共用该驱动的 dagu 同样生效且阈值更保守）、`0072-qcom-scm-elish-allow-all-stock-signed-tas.patch`（仅 elish 的 FPC/Card/Goodix TAS 放行，dagu 不使用）、`0073-mm-elish-zram-swap-tables-16m.patch`（按 `xiaomi,elish` 匹配，对 dagu 无副作用）、`0074-power-elish-pps-closed-loop-voltage-ramp.patch`（PPS 闭环调压，适用于 dagu 双泵拓扑）均在 dagu AOSP 构建中按原编号应用；dagu 自己的 DTB Makefile 补丁相应改为 `0075-arm64-dts-qcom-add-xiaomi-dagu-dtb.patch`，避免与上游 `0071` 编号冲突。
+- **与上游 v6（`2271b63`）合并的衔接**：上游新增的 `0071-power-elish-smb5-icl-fcc-and-chargepump-fixes.patch`（电荷泵寄存器/OCP 修正，对共用该驱动的 dagu 同样生效且阈值更保守）、`0072-qcom-scm-elish-allow-all-stock-signed-tas.patch`（仅 elish 的 FPC/Card/Goodix TAS 放行，dagu 不使用）、`0073-mm-elish-zram-swap-tables-16m.patch`（按 `xiaomi,elish` 匹配，对 dagu 无副作用）、`0074-power-elish-pps-closed-loop-voltage-ramp.patch`（PPS 闭环调压，适用于 dagu 双泵拓扑）均在 dagu AOSP 构建中按原编号应用；dagu 自己的 DTB Makefile 补丁相应改为 `0080-arm64-dts-qcom-add-xiaomi-dagu-dtb.patch`，避免与上游 `0071` 编号冲突。
 - **模块签名**：4.19 AOSP 内核不强制签名；dagu AOSP 配置关闭 `CONFIG_MODULE_SIG`，允许随包 `.ko` 与 ROM `vendor_dlkm` 模块直接加载（elish HyperOS 线的强制签名不适用于这里）。
 - **SELinux / Android 基础接口**：启用 `SECURITY_SELINUX`、`ANDROID_BINDER_IPC/BINDERFS`、`ASHMEM`、`DM_VERITY`、`F2FS/EROFS`、`BPF LSM`、39-bit VA、cgroup v1 控制器等 AOSP 必需项；不注入 `androidboot.selinux=permissive` 等硬编码（如需可经 Action 的 `cmdline` 参数追加）。
 - **启动镜像**：使用 AOSP 的 boot v3/v4 + `vendor_boot` 流程，不再套用 elish 的 HyperOS Magisk/overlay.d/miface 打包逻辑。`scripts/pack-dagu-boot.py` 可直接重打包 AOSP ROM 的 `boot.img`（保留其 ramdisk/os_version）并替换内核，或在提供 `vendor_boot.img` 时替换 DTB。
@@ -63,7 +63,7 @@
 | `src/kernel/drivers/input/touchscreen/himax-dagu.c` | dagu Himax HX83121 SPI 触控驱动（复用并适配公开 dagu 主线移植，见 `docs/REFERENCES.md` 第 9 节） |
 | `src/kernel/drivers/input/touchscreen/Kconfig` / `Makefile` | 新增 `TOUCHSCREEN_HIMAX_DAGU` 并接入构建 |
 | `src/dual_fuel_gauge/elish_dual_fg.c` | 机型号匹配增加 `xiaomi,dagu` |
-| `patches/0075-arm64-dts-qcom-add-xiaomi-dagu-dtb.patch` | 在 `arch/arm64/boot/dts/qcom/Makefile` 注册 `sm8250-xiaomi-dagu.dtb` |
+| `patches/0080-arm64-dts-qcom-add-xiaomi-dagu-dtb.patch` | 在 `arch/arm64/boot/dts/qcom/Makefile` 注册 `sm8250-xiaomi-dagu.dtb` |
 | `config/dagu-6.18.32-aosp.fragment` | dagu AOSP 内核配置片段（不含 HyperOS/MIUI 专用项，不内置实机固件） |
 | `config/dagu-6.18.32-ksu.fragment` | 可选 KernelSU 配置片段 |
 | `scripts/build-dagu-aosp.sh` | 独立/CI 可用的 6.18.32 AOSP 内核构建脚本 |
