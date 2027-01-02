@@ -37,6 +37,7 @@
 #include <linux/crc32.h>
 #include <linux/delay.h>
 #include <asm/cacheflush.h>
+#include <asm/page.h>
 #include <linux/elf.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
 #include <linux/jiffies.h>
@@ -272,6 +273,11 @@ static int qs_query_feature(u32 feature, u32 *version)
 #define DAGU_DUMP_DATA_MAX	768
 #define DAGU_DUMP_MAGIC		0x44475550u /* "DGUP" */
 
+/* Fallback persistent channel: raw blocks in the unused tail of /misc. */
+#define DAGU_DUMP_BDEV		"/dev/block/by-name/misc"
+#define DAGU_DUMP_BDEV_OFF	0x00100000ULL
+#define DAGU_DUMP_BDEV_NR	64
+
 struct dagu_dump_rec {
 	u32 magic;
 	u32 seq;
@@ -324,7 +330,7 @@ static struct dagu_dump_rec *qs_dump_prep(struct qs_client *c, u32 req_off,
 	struct dagu_dump_rec *r = qs_dump_rec;
 	u8 *rq = (u8 *)c->bounce + req_off;
 
-	if (!r || !qs_dump_map)
+	if (!r)
 		return NULL;
 	mutex_lock(&qs_dump_lock);
 	memset(r, 0, sizeof(*r));
@@ -346,16 +352,30 @@ static struct dagu_dump_rec *qs_dump_prep(struct qs_client *c, u32 req_off,
 
 static void qs_dump_emit(struct dagu_dump_rec *r)
 {
-	u8 *dst;
 	u32 seq = ++qs_dump_seq;
+	struct file *f;
+	loff_t pos;
 
 	r->seq = seq;
 	r->magic = DAGU_DUMP_MAGIC;
 	r->crc = crc32_le(~0u, (u8 *)r, offsetof(struct dagu_dump_rec, crc));
-	dst = (u8 *)qs_dump_map + (seq % DAGU_DUMP_NR) * DAGU_DUMP_STRIDE;
-	memcpy(dst, r, sizeof(*r));
-	dcache_clean_poc((unsigned long)dst,
-			 (unsigned long)dst + DAGU_DUMP_STRIDE);
+	if (qs_dump_map) {
+		u8 *dst = (u8 *)qs_dump_map +
+			  (seq % DAGU_DUMP_NR) * DAGU_DUMP_STRIDE;
+
+		memcpy(dst, r, sizeof(*r));
+		dcache_clean_poc((unsigned long)dst,
+				 (unsigned long)dst + DAGU_DUMP_STRIDE);
+	}
+	if (seq <= DAGU_DUMP_BDEV_NR) {
+		f = filp_open(DAGU_DUMP_BDEV, O_WRONLY | O_LARGEFILE, 0);
+		if (!IS_ERR(f)) {
+			pos = DAGU_DUMP_BDEV_OFF +
+			      (loff_t)seq * DAGU_DUMP_STRIDE;
+			kernel_write(f, r, sizeof(*r), &pos);
+			filp_close(f, NULL);
+		}
+	}
 }
 
 static void qs_dump_finish(struct dagu_dump_rec *r, int ret, const u64 *res,
@@ -1162,18 +1182,22 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	if (!qs_dump_rec)
 		qs_dump_rec = kzalloc(sizeof(*qs_dump_rec), GFP_KERNEL);
 	if (!qs_dump_map) {
-		qs_dump_map = memremap(DAGU_DUMP_BASE, DAGU_DUMP_SIZE,
-				       MEMREMAP_WB);
-		if (IS_ERR_OR_NULL(qs_dump_map)) {
-			qs_dump_map = ioremap(DAGU_DUMP_BASE, DAGU_DUMP_SIZE);
-			if (IS_ERR_OR_NULL(qs_dump_map))
-				qs_dump_map = NULL;
+		phys_addr_t pa = DAGU_DUMP_BASE;
+
+		if (pfn_is_map_memory(__phys_to_pfn(pa))) {
+			qs_dump_map = __va(pa);
+		} else {
+			qs_dump_map = memremap(pa, DAGU_DUMP_SIZE,
+					       MEMREMAP_WB);
+			if (IS_ERR_OR_NULL(qs_dump_map)) {
+				qs_dump_map = ioremap(pa, DAGU_DUMP_SIZE);
+				if (IS_ERR_OR_NULL(qs_dump_map))
+					qs_dump_map = NULL;
+			}
 		}
 	}
 	dev_err(qs_dev, "debug dump channel phys=%llx map=%px rec=%px\n",
 		(unsigned long long)DAGU_DUMP_BASE, qs_dump_map, qs_dump_rec);
-	if (!qs_dump_map)
-		msleep(8000); /* timing probe: visible as longer boot */
 	if (qs_dump_map && qs_dump_rec) {
 		/* boot marker so the host can tell "probe ran" from "no latch" */
 		memset(qs_dump_rec, 0, sizeof(*qs_dump_rec));
